@@ -1,0 +1,1 @@
+- playground/はkaleidoplane全体のcargo workspaceとは独立したcargo workspaceとして、試作検討目的で運用されます。
