@@ -1,6 +1,7 @@
 //! Values passed between nodes.
 
 pub mod cpu_f32;
+pub mod cpu_osc;
 pub mod cpu_string;
 pub mod gpu_buffer;
 pub mod gpu_f32;
@@ -9,14 +10,16 @@ pub mod gpu_texture_3d;
 pub mod vector;
 
 use self::{
-    cpu_f32::CpuF32Data, cpu_string::CpuStringData, gpu_buffer::GpuBufferData, gpu_f32::GpuF32Data,
-    gpu_texture_2d::GpuTexture2DData, gpu_texture_3d::GpuTexture3DData, vector::VectorData,
+    cpu_f32::CpuF32Data, cpu_osc::CpuOscData, cpu_string::CpuStringData, gpu_buffer::GpuBufferData,
+    gpu_f32::GpuF32Data, gpu_texture_2d::GpuTexture2DData, gpu_texture_3d::GpuTexture3DData,
+    vector::VectorData,
 };
 
 /// A value held on the CPU or GPU.
 #[derive(Debug, Clone)]
 pub enum Data {
     CpuF32(CpuF32Data),
+    CpuOsc(CpuOscData),
     CpuString(CpuStringData),
     Vector(VectorData<Data>),
     GpuF32(GpuF32Data),

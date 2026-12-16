@@ -210,6 +210,8 @@ fn pin(side: PinSide, pin: Pin, direction: PinDirection, label: String) -> Graph
 fn spec_label(spec: DataSpec) -> &'static str {
     match spec {
         DataSpec::Cpu(CpuDataSpec::F32(_)) => "f32",
+        DataSpec::Cpu(CpuDataSpec::Osc(_)) => "OSC",
+        DataSpec::Cpu(CpuDataSpec::OscVector(_)) => "Vector<OSC>",
         DataSpec::Cpu(CpuDataSpec::String(_)) => "String",
         DataSpec::Cpu(CpuDataSpec::Vector(_)) => "Vector",
         DataSpec::Gpu(GpuDataSpec::F32(_)) => "GPU f32",

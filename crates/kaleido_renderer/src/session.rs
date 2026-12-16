@@ -129,6 +129,11 @@ fn inspect_values(
 fn summarize(value: &Data) -> OutputValue {
     match value {
         Data::CpuF32(value) => OutputValue::Text(format!("{:.4}", value.0)),
+        Data::CpuOsc(message) => OutputValue::Text(format!(
+            "{} ({} args)",
+            message.address,
+            message.arguments.len()
+        )),
         Data::CpuString(value) => OutputValue::Text(value.0.clone()),
         Data::Vector(value) => {
             let mut parts: Vec<_> = value
@@ -137,6 +142,7 @@ fn summarize(value: &Data) -> OutputValue {
                 .take(4)
                 .map(|element| match element {
                     Data::CpuF32(value) => format!("{:.4}", value.0),
+                    Data::CpuOsc(message) => message.address.clone(),
                     Data::CpuString(value) => format!("{:?}", value.0),
                     _ => "…".to_owned(),
                 })

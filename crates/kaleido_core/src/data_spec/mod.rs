@@ -1,6 +1,7 @@
 //! Data types with their runtime sizes determined.
 
 pub mod cpu_f32;
+pub mod cpu_osc;
 pub mod cpu_string;
 pub mod gpu_buffer;
 pub mod gpu_f32;
@@ -9,9 +10,14 @@ pub mod gpu_texture_3d;
 pub mod vector;
 
 use self::{
-    cpu_f32::CpuF32DataSpec, cpu_string::CpuStringDataSpec, gpu_buffer::GpuBufferDataSpec,
-    gpu_f32::GpuF32DataSpec, gpu_texture_2d::GpuTexture2DDataSpec,
-    gpu_texture_3d::GpuTexture3DDataSpec, vector::VectorDataSpec,
+    cpu_f32::CpuF32DataSpec,
+    cpu_osc::{CpuOscDataSpec, CpuOscVectorDataSpec},
+    cpu_string::CpuStringDataSpec,
+    gpu_buffer::GpuBufferDataSpec,
+    gpu_f32::GpuF32DataSpec,
+    gpu_texture_2d::GpuTexture2DDataSpec,
+    gpu_texture_3d::GpuTexture3DDataSpec,
+    vector::VectorDataSpec,
 };
 
 /// The specification of a CPU or GPU value with a known size.
@@ -25,6 +31,8 @@ pub enum DataSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CpuDataSpec {
     F32(CpuF32DataSpec),
+    Osc(CpuOscDataSpec),
+    OscVector(CpuOscVectorDataSpec),
     String(CpuStringDataSpec),
     Vector(VectorDataSpec),
 }

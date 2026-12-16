@@ -935,6 +935,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastosc"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c2da74dd20596a2dc081ed854b1b92460b8da54ea79a5f523b01fc6e48c9bd2"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1683,6 +1689,15 @@ dependencies = [
 name = "kaleido_core"
 version = "0.1.0"
 dependencies = [
+ "wgpu 30.0.2",
+]
+
+[[package]]
+name = "kaleido_operator_osc"
+version = "0.1.0"
+dependencies = [
+ "fastosc",
+ "kaleido_core",
  "wgpu 30.0.2",
 ]
 
