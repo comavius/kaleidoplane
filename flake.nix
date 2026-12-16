@@ -12,6 +12,18 @@
       perSystem = { pkgs, ... }: {
         devShells.default = pkgs.mkShell {
           packages = [ pkgs.cargo pkgs.rustc ];
+          shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            # Iced and wgpu load these libraries at runtime.
+            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath (with pkgs; [
+              libx11
+              libxcursor
+              libxi
+              libxkbcommon
+              libxrandr
+              vulkan-loader
+              wayland
+            ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          '';
         };
       };
     };
