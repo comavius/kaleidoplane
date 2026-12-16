@@ -33,6 +33,12 @@ pub struct PortSpecs {
 
 /// Evaluates a graph node and records any GPU work for the runtime to submit.
 pub trait Operator {
+    /// Returns the operator's human-readable name.
+    ///
+    /// Callers may query the name every frame, cache it, or skip the query entirely.
+    /// Keep this method cheap and free of side effects.
+    fn display_name(&self) -> &str;
+
     /// Returns the size-resolved specifications for the input and output ports.
     fn port_specs(&self) -> PortSpecs;
 
