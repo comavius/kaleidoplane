@@ -7,6 +7,13 @@ pub struct CpuOscData {
     pub arguments: Vec<OscArgument>,
 }
 
+/// A batch of OSC messages whose length can vary between evaluations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CpuOscVectorData {
+    /// The messages in receive order.
+    pub messages: Vec<CpuOscData>,
+}
+
 /// An OSC argument identified by its type tag.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OscArgument {

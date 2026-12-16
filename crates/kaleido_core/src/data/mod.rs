@@ -10,8 +10,13 @@ pub mod gpu_texture_3d;
 pub mod vector;
 
 use self::{
-    cpu_f32::CpuF32Data, cpu_osc::CpuOscData, cpu_string::CpuStringData, gpu_buffer::GpuBufferData,
-    gpu_f32::GpuF32Data, gpu_texture_2d::GpuTexture2DData, gpu_texture_3d::GpuTexture3DData,
+    cpu_f32::CpuF32Data,
+    cpu_osc::{CpuOscData, CpuOscVectorData},
+    cpu_string::CpuStringData,
+    gpu_buffer::GpuBufferData,
+    gpu_f32::GpuF32Data,
+    gpu_texture_2d::GpuTexture2DData,
+    gpu_texture_3d::GpuTexture3DData,
     vector::VectorData,
 };
 
@@ -20,6 +25,8 @@ use self::{
 pub enum Data {
     CpuF32(CpuF32Data),
     CpuOsc(CpuOscData),
+    /// A variable-length vector of OSC messages.
+    CpuOscVector(CpuOscVectorData),
     CpuString(CpuStringData),
     Vector(VectorData<Data>),
     GpuF32(GpuF32Data),

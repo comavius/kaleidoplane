@@ -12,7 +12,10 @@ use std::{
 };
 
 use kaleido_core::{
-    data::{Data, cpu_osc::CpuOscData, vector::VectorData},
+    data::{
+        Data,
+        cpu_osc::{CpuOscData, CpuOscVectorData},
+    },
     data_spec::{CpuDataSpec, DataSpec, cpu_osc::CpuOscVectorDataSpec},
     operator::{Operator, PortSpecs},
 };
@@ -63,8 +66,7 @@ impl OscInputOperator {
 
     fn drain(&self) -> Data {
         let messages = std::mem::take(&mut *self.state.pending.lock().unwrap());
-        let elements = messages.into_iter().map(Data::CpuOsc).collect();
-        Data::Vector(VectorData { elements })
+        Data::CpuOscVector(CpuOscVectorData { messages })
     }
 }
 
@@ -135,10 +137,10 @@ mod tests {
             [DataSpec::Cpu(CpuDataSpec::OscVector(CpuOscVectorDataSpec))]
         );
 
-        let Data::Vector(initial) = input.drain() else {
-            panic!("expected a vector");
+        let Data::CpuOscVector(initial) = input.drain() else {
+            panic!("expected an OSC vector");
         };
-        assert!(initial.elements.is_empty());
+        assert!(initial.messages.is_empty());
 
         sender.send_to(b"/first\0\0,\0\0\0", input.local_addr())?;
         sender.send_to(b"/second\0,\0\0\0", input.local_addr())?;
@@ -149,18 +151,18 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
 
-        let Data::Vector(batch) = input.drain() else {
-            panic!("expected a vector");
+        let Data::CpuOscVector(batch) = input.drain() else {
+            panic!("expected an OSC vector");
         };
-        let [Data::CpuOsc(first), Data::CpuOsc(second)] = batch.elements.as_slice() else {
+        let [first, second] = batch.messages.as_slice() else {
             panic!("expected two OSC messages");
         };
         assert_eq!(first.address, "/first");
         assert_eq!(second.address, "/second");
-        let Data::Vector(next) = input.drain() else {
-            panic!("expected a vector");
+        let Data::CpuOscVector(next) = input.drain() else {
+            panic!("expected an OSC vector");
         };
-        assert!(next.elements.is_empty());
+        assert!(next.messages.is_empty());
         assert_eq!(input.port_specs(), spec);
         Ok(())
     }

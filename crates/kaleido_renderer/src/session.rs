@@ -134,24 +134,16 @@ fn summarize(value: &Data) -> OutputValue {
             message.address,
             message.arguments.len()
         )),
-        Data::CpuString(value) => OutputValue::Text(value.0.clone()),
-        Data::Vector(value) => {
-            let mut parts: Vec<_> = value
-                .elements
-                .iter()
-                .take(4)
-                .map(|element| match element {
-                    Data::CpuF32(value) => format!("{:.4}", value.0),
-                    Data::CpuOsc(message) => message.address.clone(),
-                    Data::CpuString(value) => format!("{:?}", value.0),
-                    _ => "…".to_owned(),
-                })
-                .collect();
-            if value.elements.len() > 4 {
-                parts.push("…".to_owned());
-            }
-            OutputValue::Text(format!("[{}]", parts.join(", ")))
+        Data::CpuOscVector(value) => {
+            summarize_vector(&value.messages, |message| message.address.clone())
         }
+        Data::CpuString(value) => OutputValue::Text(value.0.clone()),
+        Data::Vector(value) => summarize_vector(&value.elements, |element| match element {
+            Data::CpuF32(value) => format!("{:.4}", value.0),
+            Data::CpuOsc(message) => message.address.clone(),
+            Data::CpuString(value) => format!("{:?}", value.0),
+            _ => "…".to_owned(),
+        }),
         Data::GpuF32(_) => OutputValue::Text("GPU value unavailable".into()),
         Data::GpuBuffer(value) => {
             OutputValue::Text(format!("{} × {} B", value.len, value.element_size))
@@ -165,6 +157,14 @@ fn summarize(value: &Data) -> OutputValue {
             value.width, value.height, value.depth
         )),
     }
+}
+
+fn summarize_vector<T>(elements: &[T], summarize_element: impl FnMut(&T) -> String) -> OutputValue {
+    let mut parts: Vec<_> = elements.iter().take(4).map(summarize_element).collect();
+    if elements.len() > 4 {
+        parts.push("…".to_owned());
+    }
+    OutputValue::Text(format!("[{}]", parts.join(", ")))
 }
 
 fn describe_graph(graph: &Graph) -> GraphDescription {
