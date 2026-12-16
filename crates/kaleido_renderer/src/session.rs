@@ -1,0 +1,179 @@
+use std::{collections::HashMap, sync::mpsc};
+
+use crate::Renderer;
+use kaleido_core::{
+    data::Data,
+    graph::{Graph, OutputPort},
+    renderer::{
+        GraphDescription, OperatorDescription, OutputValue, RenderResult, RenderSession,
+        RendererFrame, TextureFrame,
+    },
+};
+
+/// Evaluates a graph and exposes its values and GPU textures.
+pub struct GraphSession {
+    renderer: Renderer,
+    graph: Option<GraphDescription>,
+}
+
+impl GraphSession {
+    pub fn new(mut renderer: Renderer, graph: Graph) -> Self {
+        let description = describe_graph(&graph);
+        renderer.set_graph(graph);
+        Self {
+            renderer,
+            graph: Some(description),
+        }
+    }
+}
+
+impl RenderSession for GraphSession {
+    fn next_frame(&mut self) -> RenderResult<RendererFrame> {
+        let frame = self.renderer.render_graph()?;
+        let values = inspect_values(&self.renderer, &frame.outputs)?;
+        let textures = frame
+            .outputs
+            .into_iter()
+            .filter_map(|(port, data)| match data {
+                Data::GpuTexture2D(texture) => Some(TextureFrame {
+                    port,
+                    texture: texture.resource,
+                }),
+                _ => None,
+            })
+            .collect();
+        Ok(RendererFrame {
+            graph: self.graph.take(),
+            values,
+            textures,
+        })
+    }
+}
+
+fn inspect_values(
+    renderer: &Renderer,
+    outputs: &HashMap<OutputPort, Data>,
+) -> RenderResult<HashMap<OutputPort, OutputValue>> {
+    let mut values = HashMap::new();
+    let mut downloads = Vec::new();
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&Default::default());
+    for (&port, output) in outputs {
+        let source = match output {
+            Data::GpuF32(value) => Some((&value.0, 4, true)),
+            Data::GpuBuffer(value) => {
+                let bytes = value.resource.size().min(16);
+                Some((
+                    &value.resource,
+                    bytes - bytes % wgpu::COPY_BUFFER_ALIGNMENT,
+                    false,
+                ))
+            }
+            _ => None,
+        };
+        if let Some((source, bytes, scalar)) = source
+            && bytes > 0
+            && bytes <= source.size()
+            && source.usage().contains(wgpu::BufferUsages::COPY_SRC)
+        {
+            let target = renderer.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("graph data inspection"),
+                size: bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(source, 0, &target, 0, bytes);
+            downloads.push((port, target, scalar));
+        } else {
+            values.insert(port, summarize(output));
+        }
+    }
+
+    if !downloads.is_empty() {
+        renderer.queue().submit([encoder.finish()]);
+        let pending: Vec<_> = downloads
+            .into_iter()
+            .map(|(port, buffer, scalar)| {
+                let (send, receive) = mpsc::channel();
+                buffer
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| {
+                        let _ = send.send(result);
+                    });
+                (port, buffer, scalar, receive)
+            })
+            .collect();
+        renderer
+            .device()
+            .poll(wgpu::PollType::wait_indefinitely())?;
+        for (port, buffer, scalar, done) in pending {
+            done.recv()??;
+            let bytes = buffer.slice(..).get_mapped_range()?;
+            let text = if scalar {
+                let value = f32::from_le_bytes(bytes[..4].try_into()?);
+                format!("{value:.4}")
+            } else {
+                bytes
+                    .iter()
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            values.insert(port, OutputValue::Text(text));
+        }
+    }
+    Ok(values)
+}
+
+fn summarize(value: &Data) -> OutputValue {
+    match value {
+        Data::CpuF32(value) => OutputValue::Text(format!("{:.4}", value.0)),
+        Data::CpuString(value) => OutputValue::Text(value.0.clone()),
+        Data::Vector(value) => {
+            let mut parts: Vec<_> = value
+                .elements
+                .iter()
+                .take(4)
+                .map(|element| match element {
+                    Data::CpuF32(value) => format!("{:.4}", value.0),
+                    Data::CpuString(value) => format!("{:?}", value.0),
+                    _ => "…".to_owned(),
+                })
+                .collect();
+            if value.elements.len() > 4 {
+                parts.push("…".to_owned());
+            }
+            OutputValue::Text(format!("[{}]", parts.join(", ")))
+        }
+        Data::GpuF32(_) => OutputValue::Text("GPU value unavailable".into()),
+        Data::GpuBuffer(value) => {
+            OutputValue::Text(format!("{} × {} B", value.len, value.element_size))
+        }
+        Data::GpuTexture2D(value) => OutputValue::Texture {
+            width: value.width,
+            height: value.height,
+        },
+        Data::GpuTexture3D(value) => OutputValue::Text(format!(
+            "{} × {} × {}",
+            value.width, value.height, value.depth
+        )),
+    }
+}
+
+fn describe_graph(graph: &Graph) -> GraphDescription {
+    let mut operators: Vec<_> = graph
+        .nodes
+        .iter()
+        .map(|(&id, operator)| OperatorDescription {
+            id,
+            name: operator.display_name().to_owned(),
+            ports: operator.port_specs(),
+        })
+        .collect();
+    operators.sort_by_key(|operator| operator.id.0);
+    GraphDescription {
+        operators,
+        edges: graph.edges.clone(),
+    }
+}
