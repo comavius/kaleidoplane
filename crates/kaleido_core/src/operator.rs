@@ -1,65 +1,35 @@
-//! Eager and lazy operators for graph nodes.
+//! Operators for graph nodes.
 
-use crate::data::{CpuData, Data, GpuData};
-use crate::data_spec::{CpuDataSpec, DataSpec, GpuDataSpec};
-use crate::data_type::{CpuDataType, DataType, GpuDataType};
+use crate::data::Data;
+use crate::data_spec::DataSpec;
+use crate::data_type::DataType;
 
-/// Input and output port types for an eager operator.
+/// Input and output port types for an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EagerOperatorSignature {
-    /// CPU input types in port order.
-    pub inputs: Vec<CpuDataType>,
+pub struct OperatorSignature {
+    /// CPU or GPU input types in port order.
+    pub inputs: Vec<DataType>,
     /// CPU or GPU output types in port order.
     pub outputs: Vec<DataType>,
 }
 
-/// Input and output port types for a lazy operator.
+/// Size-resolved input and output port specifications for an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LazyOperatorSignature {
-    /// CPU or GPU input types in port order.
-    pub inputs: Vec<DataType>,
-    /// GPU output types in port order.
-    pub outputs: Vec<GpuDataType>,
-}
-
-/// Size-resolved input and output port specifications for an eager operator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EagerPortSpecs {
-    /// CPU input specifications in port order.
-    pub inputs: Vec<CpuDataSpec>,
+pub struct PortSpecs {
+    /// CPU or GPU input specifications in port order.
+    pub inputs: Vec<DataSpec>,
     /// CPU or GPU output specifications in port order.
     pub outputs: Vec<DataSpec>,
 }
 
-/// Size-resolved input and output port specifications for a lazy operator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LazyPortSpecs {
-    /// CPU or GPU input specifications in port order.
-    pub inputs: Vec<DataSpec>,
-    /// GPU output specifications in port order.
-    pub outputs: Vec<GpuDataSpec>,
-}
-
-/// An operator that evaluates CPU inputs immediately.
-pub trait EagerOperator {
-    /// Evaluation context supplied by the runtime.
-    type Context: ?Sized;
-
+/// Evaluates a graph node and records any GPU work for the runtime to submit.
+pub trait Operator {
     /// Returns the size-resolved specifications for the input and output ports.
-    fn port_specs(&self) -> EagerPortSpecs;
+    fn port_specs(&self) -> PortSpecs;
 
-    /// Consumes CPU inputs in port order and returns CPU or GPU outputs in port order.
-    fn evaluate(&self, context: &mut Self::Context, inputs: Vec<CpuData>) -> Vec<Data>;
-}
-
-/// An operator that executes on demand to produce GPU outputs.
-pub trait LazyOperator {
-    /// Execution context supplied by the runtime.
-    type Context: ?Sized;
-
-    /// Returns the size-resolved specifications for the input and output ports.
-    fn port_specs(&self) -> LazyPortSpecs;
-
-    /// Consumes CPU or GPU inputs in port order and returns GPU outputs in port order.
-    fn execute(&self, context: &mut Self::Context, inputs: Vec<Data>) -> Vec<GpuData>;
+    /// Consumes inputs and returns outputs in port order.
+    ///
+    /// CPU outputs are ready on return. GPU outputs can depend on commands recorded
+    /// in the encoder, which the runtime submits after evaluation.
+    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Data>) -> Vec<Data>;
 }

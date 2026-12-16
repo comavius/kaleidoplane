@@ -2,16 +2,16 @@
 
 pub mod cpu_f32;
 pub mod cpu_string;
-pub mod cpu_vector;
 pub mod gpu_buffer;
 pub mod gpu_f32;
 pub mod gpu_texture_2d;
 pub mod gpu_texture_3d;
+pub mod vector;
 
 use self::{
-    cpu_f32::CpuF32DataType, cpu_string::CpuStringDataType, cpu_vector::CpuVectorDataType,
-    gpu_buffer::GpuBufferDataType, gpu_f32::GpuF32DataType, gpu_texture_2d::GpuTexture2DDataType,
-    gpu_texture_3d::GpuTexture3DDataType,
+    cpu_f32::CpuF32DataType, cpu_string::CpuStringDataType, gpu_buffer::GpuBufferDataType,
+    gpu_f32::GpuF32DataType, gpu_texture_2d::GpuTexture2DDataType,
+    gpu_texture_3d::GpuTexture3DDataType, vector::VectorDataType,
 };
 
 /// The type of a value held on the CPU or GPU.
@@ -26,7 +26,7 @@ pub enum DataType {
 pub enum CpuDataType {
     F32(CpuF32DataType),
     String(CpuStringDataType),
-    Vector(CpuVectorDataType),
+    Vector(VectorDataType),
 }
 
 /// The type of a value held on the GPU.
