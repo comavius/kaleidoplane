@@ -7,26 +7,19 @@ use crate::{
     operator::PortSpecs,
 };
 
-pub mod vulkan;
-
-use vulkan::{AdapterId, SharedImage, SyncToken};
-
 pub type RenderResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
-pub type TextureReleases = HashMap<OutputPort, SyncToken>;
 
-/// Opens a session on the worker thread. An adapter ID requests Vulkan image sharing.
+/// Opens a session on the worker thread using the supplied device and its queue.
 pub type RenderSessionFactory =
-    Arc<dyn Fn(Option<AdapterId>) -> RenderResult<Box<dyn RenderSession>> + Send + Sync>;
+    Arc<dyn Fn(wgpu::Device, wgpu::Queue) -> RenderResult<Box<dyn RenderSession>> + Send + Sync>;
 
-/// An active preview producer. Construct and use the session on the worker thread.
+/// An active renderer session. Construct and use it on the worker thread.
 pub trait RenderSession {
-    /// Evaluates a frame and publishes its preview textures.
-    ///
-    /// # Safety
-    /// The first call must receive an empty map. On subsequent calls each fence must
-    /// belong to its keyed output's previous shared image and must be signaled after
-    /// the viewer's final GPU access. Every published image must be acknowledged once.
-    unsafe fn next_frame(&mut self, released: TextureReleases) -> RenderResult<RendererFrame>;
+    /// Evaluates one frame and submits all writes to its textures on the supplied queue
+    /// before returning. The caller can enqueue copies on that queue before requesting
+    /// another frame, and must keep the texture handles alive through copy submission.
+    /// The session may reuse the same textures on the next call.
+    fn next_frame(&mut self) -> RenderResult<RendererFrame>;
 }
 
 /// Display metadata for an operator, independent of its implementation.
@@ -51,9 +44,8 @@ pub enum OutputValue {
 
 pub struct TextureFrame {
     pub port: OutputPort,
-    /// Present on the first frame and whenever the backing allocation changes.
-    pub image: Option<SharedImage>,
-    pub ready: SyncToken,
+    /// A texture on the device supplied to the session factory.
+    pub texture: wgpu::Texture,
 }
 
 pub struct RendererFrame {
