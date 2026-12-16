@@ -7,17 +7,26 @@ use crate::data_type::DataType;
 /// Input and output port types for an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorSignature {
-    /// CPU or GPU input types in port order.
-    pub inputs: Vec<DataType>,
+    /// Input types and their requirements in port order.
+    pub inputs: Vec<(DataType, InputRequirement)>,
     /// CPU or GPU output types in port order.
     pub outputs: Vec<DataType>,
+}
+
+/// Whether an input port requires a value for evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputRequirement {
+    /// The caller must supply a value.
+    Required,
+    /// The caller may omit the value.
+    Optional,
 }
 
 /// Size-resolved input and output port specifications for an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortSpecs {
-    /// CPU or GPU input specifications in port order.
-    pub inputs: Vec<DataSpec>,
+    /// Input specifications and their requirements in port order.
+    pub inputs: Vec<(DataSpec, InputRequirement)>,
     /// CPU or GPU output specifications in port order.
     pub outputs: Vec<DataSpec>,
 }
@@ -29,7 +38,10 @@ pub trait Operator {
 
     /// Consumes inputs and returns outputs in port order.
     ///
+    /// Callers supply one entry per input port. Required inputs must be `Some`,
+    /// and omitted optional inputs are passed as `None`.
+    ///
     /// CPU outputs are ready on return. GPU outputs can depend on commands recorded
     /// in the encoder, which the runtime submits after evaluation.
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Data>) -> Vec<Data>;
+    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data>;
 }
