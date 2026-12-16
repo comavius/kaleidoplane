@@ -32,7 +32,9 @@ pub struct PortSpecs {
 }
 
 /// Evaluates a graph node and records any GPU work for the runtime to submit.
-pub trait Operator {
+///
+/// Operators can be moved between threads and accessed through shared references.
+pub trait Operator: Send + Sync {
     /// Returns the operator's human-readable name.
     ///
     /// Callers may query the name every frame, cache it, or skip the query entirely.
