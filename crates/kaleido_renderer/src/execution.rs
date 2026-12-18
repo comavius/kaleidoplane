@@ -44,7 +44,13 @@ struct NodeWork {
 
 struct RecordedNode {
     outputs: Vec<Data>,
-    commands: wgpu::CommandBuffer,
+    commands: Vec<wgpu::CommandBuffer>,
+}
+
+pub(crate) struct RecordedFrame {
+    pub(crate) outputs: HashMap<OutputPort, Data>,
+    pub(crate) commands: Vec<wgpu::CommandBuffer>,
+    pub(crate) failures: Vec<(NodeId, GraphError)>,
 }
 
 impl FrameWork {
@@ -74,8 +80,7 @@ impl FrameWork {
                 None => None,
                 Some(source) => {
                     let upstream = &self.nodes[self.indices[&source.node]];
-                    // An absent or failed result means an upstream operator failed. Skip
-                    // dependent nodes and report the original error when collecting results.
+                    // Skip this node when an upstream evaluation failed or was skipped.
                     let Some(Ok(recorded)) = upstream.result.get() else {
                         return;
                     };
@@ -85,19 +90,19 @@ impl FrameWork {
             inputs.push(input);
         }
 
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let outputs = graph.nodes[&id].evaluate(&mut encoder, inputs);
-        let result = if outputs.len() == work.node.output_count {
-            Ok(RecordedNode {
-                outputs,
-                commands: encoder.finish(),
-            })
-        } else {
-            Err(GraphError::OutputCount {
+        let result = match graph.nodes[&id].evaluate(device, inputs) {
+            Ok((outputs, commands)) if outputs.len() == work.node.output_count => {
+                Ok(RecordedNode { outputs, commands })
+            }
+            Ok((outputs, _)) => Err(GraphError::OutputCount {
                 node: id,
                 actual: outputs.len(),
                 expected: work.node.output_count,
-            })
+            }),
+            Err(error) => Err(GraphError::Evaluation {
+                node: id,
+                message: error.to_string(),
+            }),
         };
         assert!(
             work.result.set(result).is_ok(),
@@ -105,35 +110,36 @@ impl FrameWork {
         );
     }
 
-    pub(crate) fn finish(
-        self,
-    ) -> Result<(HashMap<OutputPort, Data>, Vec<wgpu::CommandBuffer>), GraphError> {
+    pub(crate) fn finish(self) -> RecordedFrame {
         let mut outputs = HashMap::new();
         let mut commands = Vec::with_capacity(self.nodes.len());
+        let mut failures = Vec::new();
         // The plan's topological order also orders GPU execution, regardless of the
         // order in which independent ECS systems finished recording their commands.
         for work in self.nodes {
-            let recorded = work
-                .result
-                .into_inner()
-                .expect("scheduled operator did not run")?;
-            commands.push(recorded.commands);
-            outputs.extend(
-                recorded
-                    .outputs
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, data)| {
-                        (
-                            OutputPort {
-                                node: work.node.id,
-                                index,
-                            },
-                            data,
-                        )
-                    }),
-            );
+            match work.result.into_inner() {
+                Some(Ok(recorded)) => {
+                    commands.extend(recorded.commands);
+                    outputs.extend(recorded.outputs.into_iter().enumerate().map(
+                        |(index, data)| {
+                            (
+                                OutputPort {
+                                    node: work.node.id,
+                                    index,
+                                },
+                                data,
+                            )
+                        },
+                    ));
+                }
+                Some(Err(error)) => failures.push((work.node.id, error)),
+                None => {}
+            }
         }
-        Ok((outputs, commands))
+        RecordedFrame {
+            outputs,
+            commands,
+            failures,
+        }
     }
 }

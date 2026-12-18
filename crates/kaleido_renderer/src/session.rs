@@ -30,6 +30,9 @@ impl GraphSession {
 impl RenderSession for GraphSession {
     fn next_frame(&mut self) -> RenderResult<RendererFrame> {
         let frame = self.renderer.render_graph()?;
+        if !frame.errors.is_empty() {
+            self.graph = Some(describe_graph(self.renderer.graph()));
+        }
         let values = inspect_values(&self.renderer, &frame.outputs)?;
         let textures = frame
             .outputs
@@ -44,6 +47,11 @@ impl RenderSession for GraphSession {
             .collect();
         Ok(RendererFrame {
             graph: self.graph.take(),
+            errors: frame
+                .errors
+                .into_iter()
+                .map(|error| error.to_string())
+                .collect(),
             values,
             textures,
         })

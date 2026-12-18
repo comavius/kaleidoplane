@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, cpu_f32::CpuF32Data},
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
-    operator::{InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
 };
 
 pub(super) const CPU_F32: DataSpec = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec));
@@ -21,8 +21,8 @@ impl Operator for ConstantF32 {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, _: Vec<Option<Data>>) -> Vec<Data> {
-        vec![Data::CpuF32(CpuF32Data(self.0))]
+    fn evaluate(&self, _: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        Ok((vec![Data::CpuF32(CpuF32Data(self.0))], Vec::new()))
     }
 }
 
@@ -41,11 +41,11 @@ impl Operator for AddF32 {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, _: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         let [Some(Data::CpuF32(left)), Some(Data::CpuF32(right))] = inputs.as_slice() else {
             panic!("AddF32 requires two CPU scalars");
         };
-        vec![Data::CpuF32(CpuF32Data(left.0 + right.0))]
+        Ok((vec![Data::CpuF32(CpuF32Data(left.0 + right.0))], Vec::new()))
     }
 }
 
@@ -64,14 +64,17 @@ impl Operator for MinMaxF32 {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, _: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         let [Some(Data::CpuF32(left)), Some(Data::CpuF32(right))] = inputs.as_slice() else {
             panic!("MinMaxF32 requires two CPU scalars");
         };
-        vec![
-            Data::CpuF32(CpuF32Data(left.0.min(right.0))),
-            Data::CpuF32(CpuF32Data(left.0.max(right.0))),
-        ]
+        Ok((
+            vec![
+                Data::CpuF32(CpuF32Data(left.0.min(right.0))),
+                Data::CpuF32(CpuF32Data(left.0.max(right.0))),
+            ],
+            Vec::new(),
+        ))
     }
 }
 
@@ -93,7 +96,7 @@ impl Operator for ScaleF32 {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, _: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         let [Some(Data::CpuF32(value)), factor] = inputs.as_slice() else {
             panic!("ScaleF32 requires a CPU scalar and an optional factor");
         };
@@ -102,6 +105,6 @@ impl Operator for ScaleF32 {
             None => self.0,
             Some(_) => panic!("ScaleF32 requires a CPU scalar factor"),
         };
-        vec![Data::CpuF32(CpuF32Data(value.0 * factor))]
+        Ok((vec![Data::CpuF32(CpuF32Data(value.0 * factor))], Vec::new()))
     }
 }

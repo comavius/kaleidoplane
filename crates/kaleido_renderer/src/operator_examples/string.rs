@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, cpu_string::CpuStringData},
     data_spec::{CpuDataSpec, DataSpec, cpu_string::CpuStringDataSpec},
-    operator::{InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
 };
 
 /// Produces a UTF-8 string at output 0, with its byte length in the port spec.
@@ -19,8 +19,11 @@ impl Operator for ConstantString {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, _: Vec<Option<Data>>) -> Vec<Data> {
-        vec![Data::CpuString(CpuStringData(self.0.clone()))]
+    fn evaluate(&self, _: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        Ok((
+            vec![Data::CpuString(CpuStringData(self.0.clone()))],
+            Vec::new(),
+        ))
     }
 }
 
@@ -59,7 +62,7 @@ impl Operator for ConcatStrings {
         }
     }
 
-    fn evaluate(&self, _: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, _: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         let inputs: [Option<Data>; 2] = inputs.try_into().expect("two string input ports");
         let [
             Some(Data::CpuString(CpuStringData(mut left))),
@@ -69,7 +72,7 @@ impl Operator for ConcatStrings {
             panic!("ConcatStrings requires two CPU strings");
         };
         left.push_str(&right.0);
-        vec![Data::CpuString(CpuStringData(left))]
+        Ok((vec![Data::CpuString(CpuStringData(left))], Vec::new()))
     }
 }
 

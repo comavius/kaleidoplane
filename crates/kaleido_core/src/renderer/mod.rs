@@ -19,6 +19,7 @@ pub trait RenderSession {
     /// before returning. The caller can enqueue copies on that queue before requesting
     /// another frame, and must keep the texture handles alive through copy submission.
     /// The session may reuse the same textures on the next call.
+    /// Node failures can be reported in the returned frame alongside successful outputs.
     fn next_frame(&mut self) -> RenderResult<RendererFrame>;
 }
 
@@ -51,6 +52,8 @@ pub struct TextureFrame {
 pub struct RendererFrame {
     /// Sent when starting the session or when the graph description changes.
     pub graph: Option<GraphDescription>,
+    /// Node errors reported alongside the successful outputs of this frame.
+    pub errors: Vec<String>,
     pub values: HashMap<OutputPort, OutputValue>,
     pub textures: Vec<TextureFrame>,
 }

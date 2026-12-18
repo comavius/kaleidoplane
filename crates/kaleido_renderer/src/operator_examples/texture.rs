@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
 };
 
 use super::scalar::CPU_F32;
@@ -35,9 +35,13 @@ impl Operator for SolidColor {
         }
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, _: Vec<Option<Data>>) -> Vec<Data> {
-        clear_texture(encoder, &self.texture, self.color);
-        vec![texture_data(self.texture.clone())]
+    fn evaluate(&self, device: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        clear_texture(&mut encoder, &self.texture, self.color);
+        Ok((
+            vec![texture_data(self.texture.clone())],
+            vec![encoder.finish()],
+        ))
     }
 }
 
@@ -70,7 +74,8 @@ impl Operator for GrayscaleTexture {
         }
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
+        let mut encoder = device.create_command_encoder(&Default::default());
         let [Some(Data::CpuF32(value))] = inputs.as_slice() else {
             panic!("GrayscaleTexture requires a CPU scalar");
         };
@@ -90,8 +95,8 @@ impl Operator for GrayscaleTexture {
             b: intensity,
             a: 1.0,
         };
-        clear_texture(encoder, &texture, color);
-        vec![texture_data(texture)]
+        clear_texture(&mut encoder, &texture, color);
+        Ok((vec![texture_data(texture)], vec![encoder.finish()]))
     }
 }
 
@@ -125,7 +130,8 @@ impl Operator for CopyTexture2D {
         }
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
+        let mut encoder = device.create_command_encoder(&Default::default());
         let [Some(Data::GpuTexture2D(source))] = inputs.as_slice() else {
             panic!("CopyTexture2D requires an RGBA8 texture");
         };
@@ -146,7 +152,7 @@ impl Operator for CopyTexture2D {
             texture.as_image_copy(),
             texture.size(),
         );
-        vec![texture_data(texture)]
+        Ok((vec![texture_data(texture)], vec![encoder.finish()]))
     }
 }
 

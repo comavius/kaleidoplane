@@ -31,6 +31,10 @@ pub struct PortSpecs {
     pub outputs: Vec<DataSpec>,
 }
 
+/// The port outputs and GPU command buffers produced by one evaluation.
+pub type EvaluationResult =
+    Result<(Vec<Data>, Vec<wgpu::CommandBuffer>), Box<dyn std::error::Error + Send + Sync>>;
+
 /// Evaluates a graph node and records any GPU work for the runtime to submit.
 ///
 /// Operators can be moved between threads and accessed through shared references.
@@ -44,12 +48,14 @@ pub trait Operator: Send + Sync {
     /// Returns the size-resolved specifications for the input and output ports.
     fn port_specs(&self) -> PortSpecs;
 
-    /// Consumes inputs and returns outputs in port order.
+    /// Consumes inputs and returns outputs in port order and command buffers in submission order.
     ///
     /// Callers supply one entry per input port. Required inputs must be `Some`,
     /// and omitted optional inputs are passed as `None`.
     ///
-    /// CPU outputs are ready on return. GPU outputs can depend on commands recorded
-    /// in the encoder, which the runtime submits after evaluation.
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data>;
+    /// CPU outputs are ready on return. GPU outputs can depend on the returned commands.
+    /// The renderer submits successful evaluations' commands in graph dependency order.
+    /// An error removes this operator from the renderer's graph. An evaluation that needs
+    /// no GPU work returns an empty command list.
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult;
 }

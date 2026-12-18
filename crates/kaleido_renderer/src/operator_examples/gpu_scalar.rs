@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, gpu_f32::GpuF32Data},
     data_spec::{DataSpec, GpuDataSpec, gpu_f32::GpuF32DataSpec},
-    operator::{InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
 };
 use wgpu::util::DeviceExt;
 
@@ -31,7 +31,8 @@ impl Operator for UploadF32 {
         }
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
+        let mut encoder = device.create_command_encoder(&Default::default());
         let [Some(Data::CpuF32(value))] = inputs.as_slice() else {
             panic!("UploadF32 requires one CPU scalar");
         };
@@ -44,7 +45,10 @@ impl Operator for UploadF32 {
             });
         let output = storage_scalar(&self.0);
         encoder.copy_buffer_to_buffer(&source, 0, &output, 0, SCALAR_BYTES);
-        vec![Data::GpuF32(GpuF32Data(output))]
+        Ok((
+            vec![Data::GpuF32(GpuF32Data(output))],
+            vec![encoder.finish()],
+        ))
     }
 }
 
@@ -86,7 +90,8 @@ impl Operator for AddGpuF32 {
         }
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
+        let mut encoder = device.create_command_encoder(&Default::default());
         let [Some(Data::GpuF32(left)), Some(Data::GpuF32(right))] = inputs.as_slice() else {
             panic!("AddGpuF32 requires two GPU scalars");
         };
@@ -114,7 +119,10 @@ impl Operator for AddGpuF32 {
         pass.set_bind_group(0, &bindings, &[]);
         pass.dispatch_workgroups(1, 1, 1);
         drop(pass);
-        vec![Data::GpuF32(GpuF32Data(output))]
+        Ok((
+            vec![Data::GpuF32(GpuF32Data(output))],
+            vec![encoder.finish()],
+        ))
     }
 }
 

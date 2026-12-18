@@ -5,7 +5,7 @@ use kaleido_core::{
     operator::{InputRequirement, PortSpecs},
 };
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum GraphError {
     #[error("missing node {0:?}")]
     MissingNode(NodeId),
@@ -13,6 +13,8 @@ pub enum GraphError {
     InvalidInput(InputPort),
     #[error("no such output port: {0:?}")]
     InvalidOutput(OutputPort),
+    #[error("output is blocked by a failed operator: {0:?}")]
+    BlockedOutput(OutputPort),
     #[error("multiple edges connected to {0:?}")]
     MultipleInputs(InputPort),
     #[error("missing required input: {0:?}")]
@@ -24,6 +26,10 @@ pub enum GraphError {
     },
     #[error("graph contains a cycle through {0:?}")]
     Cycle(NodeId),
+    #[error("node {node:?} failed: {message}")]
+    Evaluation { node: NodeId, message: String },
+    #[error("GPU frame submission failed: {0}")]
+    Submission(String),
     #[error("node {node:?} produced {actual} outputs, expected {expected}")]
     OutputCount {
         node: NodeId,
@@ -43,9 +49,16 @@ pub(crate) struct Node {
 }
 
 impl Plan {
-    pub(crate) fn build(graph: &Graph, output: Option<OutputPort>) -> Result<Self, GraphError> {
+    pub(crate) fn build(
+        graph: &Graph,
+        blocked: &HashSet<NodeId>,
+        output: Option<OutputPort>,
+    ) -> Result<Self, GraphError> {
         let mut edges = HashMap::<_, Vec<_>>::new();
         for edge in &graph.edges {
+            if blocked.contains(&edge.destination.node) {
+                continue;
+            }
             if output.is_none() && !graph.nodes.contains_key(&edge.destination.node) {
                 return Err(GraphError::MissingNode(edge.destination.node));
             }
@@ -54,9 +67,17 @@ impl Plan {
 
         let mut specs: HashMap<_, PortSpecs> = HashMap::new();
         let roots = match output {
+            Some(port) if blocked.contains(&port.node) => {
+                return Err(GraphError::BlockedOutput(port));
+            }
             Some(port) => vec![port.node],
             None => {
-                let mut nodes: Vec<_> = graph.nodes.keys().copied().collect();
+                let mut nodes: Vec<_> = graph
+                    .nodes
+                    .keys()
+                    .copied()
+                    .filter(|node| !blocked.contains(node))
+                    .collect();
                 nodes.sort_by_key(|node| node.0);
                 nodes
             }

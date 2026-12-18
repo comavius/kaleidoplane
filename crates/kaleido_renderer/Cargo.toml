@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 bevy_ecs = { version = "0.20", default-features = false, features = ["std", "multi_threaded"] }
 kaleido_core = { path = "../kaleido_core" }
 thiserror = "2"
@@ -11,4 +12,3 @@ wgpu = "30"
 
 [dev-dependencies]
 bevy_tasks = { version = "0.20", default-features = false }
-futures = "0.3"

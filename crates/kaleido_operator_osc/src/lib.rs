@@ -17,7 +17,7 @@ use kaleido_core::{
         cpu_osc::{CpuOscData, CpuOscVectorData},
     },
     data_spec::{CpuDataSpec, DataSpec, cpu_osc::CpuOscVectorDataSpec},
-    operator::{Operator, PortSpecs},
+    operator::{EvaluationResult, Operator, PortSpecs},
 };
 
 mod decode;
@@ -82,12 +82,8 @@ impl Operator for OscInputOperator {
         }
     }
 
-    fn evaluate(
-        &self,
-        _encoder: &mut wgpu::CommandEncoder,
-        _inputs: Vec<Option<Data>>,
-    ) -> Vec<Data> {
-        vec![self.drain()]
+    fn evaluate(&self, _: &wgpu::Device, _inputs: Vec<Option<Data>>) -> EvaluationResult {
+        Ok((vec![self.drain()], Vec::new()))
     }
 }
 
