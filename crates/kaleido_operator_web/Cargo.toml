@@ -1,0 +1,13 @@
+[package]
+name = "kaleido_operator_web"
+version = "0.1.0"
+edition = "2024"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dpi = "0.1"
+euclid = "0.22"
+kaleido_core = { path = "../kaleido_core" }
+libc = "0.2"
+servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "harfrust", "js_jit", "webgl"] }
+url = "2"
+wgpu = "30"

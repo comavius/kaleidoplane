@@ -32,8 +32,7 @@ impl TexturePlugin {
         with_time: bool,
         reuse_instance: bool,
     ) -> RenderResult<Self> {
-        let size = parse_size(size)
-            .ok_or("texture size must be <width>x<height> with positive integers")?;
+        let size = super::parse_texture_size(size)?;
         eprintln!("Preparing Wasm plugin {}…", path.display());
         let started = Instant::now();
         let bytes = fs::read(path).map_err(|error| {
@@ -176,12 +175,6 @@ impl Operator for ElapsedTime {
     fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         ConstantF32(self.0.elapsed().as_secs_f32()).evaluate(device, inputs)
     }
-}
-
-fn parse_size(size: &OsStr) -> Option<[u32; 2]> {
-    let (width, height) = size.to_str()?.split_once('x')?;
-    let size = [width.parse().ok()?, height.parse().ok()?];
-    size.iter().all(|&dimension| dimension > 0).then_some(size)
 }
 
 #[cfg(test)]
