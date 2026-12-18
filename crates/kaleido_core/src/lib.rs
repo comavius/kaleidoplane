@@ -5,3 +5,4 @@ pub mod data_spec;
 pub mod data_type;
 pub mod graph;
 pub mod operator;
+pub mod renderer;

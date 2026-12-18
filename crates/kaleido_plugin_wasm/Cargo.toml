@@ -1,0 +1,14 @@
+[package]
+name = "kaleido_plugin_wasm"
+version = "0.1.0"
+edition = "2024"
+description = "Rust SDK for writing Kaleido Wasm operators"
+
+[dependencies]
+wasdk = "=0.2.0"
+wit-bindgen = "=0.62.0"
+
+[[example]]
+name = "graph_test_plugin"
+path = "tests/guest/graph_test_plugin.rs"
+crate-type = ["cdylib"]

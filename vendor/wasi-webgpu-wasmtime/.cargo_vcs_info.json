@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "66ad0acd562b59940615c9c457bec16e7455b55a"
+  },
+  "path_in_vcs": "crates/wasi-webgpu-wasmtime"
+}

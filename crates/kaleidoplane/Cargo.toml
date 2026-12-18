@@ -3,5 +3,19 @@ name = "kaleidoplane"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+web = ["dep:kaleido_operator_web"]
+
 [dependencies]
 kaleido_studio = { path = "../kaleido_studio" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+kaleido_core = { path = "../kaleido_core" }
+kaleido_operator_wasm = { path = "../kaleido_operator_wasm" }
+kaleido_operator_web = { path = "../kaleido_operator_web", optional = true }
+kaleido_renderer = { path = "../kaleido_renderer" }
+wasmparser = { version = "0.263", default-features = false, features = ["component-model"] }
+wgpu = "30"
+wasi-preview1-component-adapter-provider = "51"
+wit-component = "0.263"

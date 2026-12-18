@@ -1,0 +1,487 @@
+use std::{
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use bevy_tasks::{ComputeTaskPool, TaskPoolBuilder};
+use kaleido_core::{
+    data::{Data, cpu_f32::CpuF32Data},
+    data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
+    graph::{Edge, Graph, InputPort, NodeId, OutputPort},
+    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    renderer::{OperatorIssue, OutputValue, RenderSession},
+};
+use kaleido_renderer::{
+    GraphError, GraphSession, Renderer,
+    operator_examples::{
+        AddF32, AddGpuF32, ConcatStrings, ConstantF32, ConstantString, CopyTexture2D,
+        GrayscaleTexture, MinMaxF32, ScaleF32, SolidColor, UploadF32,
+    },
+};
+
+const SIZE: [u32; 2] = [16, 16];
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn removes_a_failed_operator_and_submits_the_successful_branch() {
+    let mut renderer = open_renderer();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let expected = [255, 0, 0, 255];
+    let mut graph = Graph::default();
+    graph
+        .nodes
+        .insert(NodeId(1), Box::new(FailingScalar(dropped.clone())));
+    graph.nodes.insert(NodeId(2), Box::new(ScaleF32(2.0)));
+    graph.nodes.insert(
+        NodeId(3),
+        Box::new(SolidColor::new(renderer.device(), SIZE, expected)),
+    );
+    graph.nodes.insert(
+        NodeId(4),
+        Box::new(CopyTexture2D::new(renderer.device(), SIZE)),
+    );
+    connect(&mut graph, 1, 2, 0);
+    connect(&mut graph, 3, 4, 0);
+    renderer.set_graph(graph);
+
+    let frame = renderer.render_graph().unwrap();
+    assert!(matches!(
+        frame.errors.as_slice(),
+        [GraphError::Evaluation {
+            node: NodeId(1),
+            ..
+        }]
+    ));
+    assert!(dropped.load(Ordering::Relaxed));
+    assert!(!frame.outputs.contains_key(&output(2)));
+    let Data::GpuTexture2D(value) = &frame.outputs[&output(4)] else {
+        panic!("expected a texture from the successful branch");
+    };
+    assert_submitted_texture_pixels(&renderer, &value.resource, expected);
+
+    let next = renderer.render_graph().unwrap();
+    assert!(next.errors.is_empty());
+    assert!(next.outputs.contains_key(&output(4)));
+    assert!(!next.outputs.contains_key(&output(2)));
+    assert!(matches!(
+        renderer.render_frame(output(2)),
+        Err(GraphError::BlockedOutput(port)) if port == output(2)
+    ));
+}
+
+struct FailingScalar(Arc<AtomicBool>);
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn session_keeps_failed_and_blocked_nodes_in_the_graph_description() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let mut graph = Graph::default();
+    graph
+        .nodes
+        .insert(NodeId(1), Box::new(FailingScalar(dropped.clone())));
+    graph.nodes.insert(NodeId(2), Box::new(ScaleF32(2.0)));
+    graph.nodes.insert(NodeId(3), Box::new(ConstantF32(3.0)));
+    connect(&mut graph, 1, 2, 0);
+    let edges = graph.edges.clone();
+    let mut session = GraphSession::new(open_renderer(), graph);
+
+    let frame = session.next_frame().unwrap();
+    let description = frame.graph.unwrap();
+    assert_eq!(description.edges, edges);
+    let [failed, blocked, healthy] = description.operators.as_slice() else {
+        panic!("expected all three nodes in the graph description");
+    };
+    assert!(
+        matches!(&failed.issue, Some(OperatorIssue::Failed(message)) if message.contains("test operator failed"))
+    );
+    assert_eq!(blocked.issue, Some(OperatorIssue::Blocked));
+    assert_eq!(healthy.issue, None);
+    assert!(dropped.load(Ordering::Relaxed));
+    assert!(matches!(&frame.values[&output(3)], OutputValue::Text(value) if value == "3.0000"));
+
+    let next = session.next_frame().unwrap();
+    assert!(next.graph.is_none());
+    assert!(next.errors.is_empty());
+    assert_eq!(next.values.len(), 1);
+}
+
+impl Operator for FailingScalar {
+    fn display_name(&self) -> &str {
+        "Failing scalar"
+    }
+
+    fn port_specs(&self) -> PortSpecs {
+        ConstantF32(0.0).port_specs()
+    }
+
+    fn evaluate(&self, _: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        Err("test operator failed".into())
+    }
+}
+
+impl Drop for FailingScalar {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn rejected_submission_stops_evaluation_until_graph_replacement() {
+    let mut renderer = open_renderer();
+    let device = renderer.device();
+    let source = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let target = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: true,
+    });
+    let evaluations = Arc::new(AtomicUsize::new(0));
+    let mut graph = Graph::default();
+    graph.nodes.insert(
+        NodeId(1),
+        Box::new(CopyToBuffer {
+            source,
+            target,
+            evaluations: evaluations.clone(),
+        }),
+    );
+    renderer.set_graph(graph);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            renderer.render_graph(),
+            Err(GraphError::Submission(_))
+        ));
+    }
+    assert_eq!(evaluations.load(Ordering::Relaxed), 1);
+    renderer.set_graph(Graph::default());
+    assert!(renderer.render_graph().is_ok());
+}
+
+struct CopyToBuffer {
+    source: wgpu::Buffer,
+    target: wgpu::Buffer,
+    evaluations: Arc<AtomicUsize>,
+}
+
+impl Operator for CopyToBuffer {
+    fn display_name(&self) -> &str {
+        "Copy to buffer"
+    }
+
+    fn port_specs(&self) -> PortSpecs {
+        PortSpecs {
+            inputs: vec![],
+            outputs: vec![],
+        }
+    }
+
+    fn evaluate(&self, device: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        self.evaluations.fetch_add(1, Ordering::Relaxed);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.source, 0, &self.target, 0, 4);
+        Ok((vec![], vec![encoder.finish()]))
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn renders_wired_graph_and_reads_back_the_selected_output() {
+    let mut renderer = open_renderer();
+    let mut graph = Graph::default();
+    graph.nodes.insert(
+        NodeId(1),
+        Box::new(SolidColor::new(renderer.device(), SIZE, [255, 0, 0, 255])),
+    );
+    graph.nodes.insert(
+        NodeId(2),
+        Box::new(CopyTexture2D::new(renderer.device(), SIZE)),
+    );
+    graph
+        .nodes
+        .insert(NodeId(3), Box::new(ConstantString("unconnected".into())));
+    connect(&mut graph, 1, 2, 0);
+    renderer.set_graph(graph);
+    assert_texture_pixels(&mut renderer, 2, [255, 0, 0, 255]);
+    let frame = renderer
+        .render_graph()
+        .expect("evaluate every graph component");
+    assert_eq!(frame.outputs.len(), 3);
+    assert!(matches!(frame.outputs[&output(1)], Data::GpuTexture2D(_)));
+    assert!(matches!(frame.outputs[&output(2)], Data::GpuTexture2D(_)));
+    assert!(
+        matches!(&frame.outputs[&output(3)], Data::CpuString(value) if value.0 == "unconnected")
+    );
+
+    let mut graph = Graph::default();
+    graph.nodes.insert(
+        NodeId(2),
+        Box::new(CopyTexture2D::new(renderer.device(), SIZE)),
+    );
+    renderer.set_graph(graph);
+    let required = InputPort {
+        node: NodeId(2),
+        index: 0,
+    };
+    assert!(
+        matches!(renderer.render_frame(output(2)), Err(GraphError::MissingInput(port)) if port == required)
+    );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn evaluates_operator_examples_across_cpu_and_gpu() {
+    let mut renderer = open_renderer();
+    let device = renderer.device();
+    let mut graph = Graph::default();
+    graph.nodes.insert(NodeId(1), Box::new(ConstantF32(1.25)));
+    graph.nodes.insert(NodeId(2), Box::new(ConstantF32(0.75)));
+    graph.nodes.insert(NodeId(3), Box::new(AddF32));
+    graph.nodes.insert(NodeId(4), Box::new(ScaleF32(0.25)));
+    graph
+        .nodes
+        .insert(NodeId(5), Box::new(GrayscaleTexture::new(device, SIZE)));
+    graph
+        .nodes
+        .insert(NodeId(6), Box::new(UploadF32::new(device)));
+    graph
+        .nodes
+        .insert(NodeId(7), Box::new(UploadF32::new(device)));
+    graph
+        .nodes
+        .insert(NodeId(8), Box::new(AddGpuF32::new(device)));
+    graph.nodes.insert(NodeId(9), Box::new(ScaleF32(10.0)));
+    graph
+        .nodes
+        .insert(NodeId(10), Box::new(ConstantString("虹".into())));
+    graph
+        .nodes
+        .insert(NodeId(11), Box::new(ConstantString(" plane".into())));
+    graph.nodes.insert(
+        NodeId(12),
+        Box::new(ConcatStrings::new("虹".len(), " plane".len())),
+    );
+    graph
+        .nodes
+        .insert(NodeId(13), Box::new(ConcatStrings::new(1, " plane".len())));
+    graph.nodes.insert(NodeId(14), Box::new(MinMaxF32));
+
+    connect(&mut graph, 1, 3, 0);
+    connect(&mut graph, 2, 3, 1);
+    connect(&mut graph, 3, 4, 0);
+    connect(&mut graph, 4, 5, 0);
+    connect(&mut graph, 3, 6, 0);
+    connect(&mut graph, 4, 7, 0);
+    connect(&mut graph, 6, 8, 0);
+    connect(&mut graph, 7, 8, 1);
+    connect(&mut graph, 3, 9, 0);
+    connect(&mut graph, 1, 14, 0);
+    connect(&mut graph, 2, 14, 1);
+    graph.edges.push(Edge {
+        source: OutputPort {
+            node: NodeId(14),
+            index: 1,
+        },
+        destination: InputPort {
+            node: NodeId(9),
+            index: 1,
+        },
+    });
+    connect(&mut graph, 10, 12, 0);
+    connect(&mut graph, 11, 12, 1);
+    connect(&mut graph, 10, 13, 0);
+    connect(&mut graph, 11, 13, 1);
+    renderer.set_graph(graph);
+
+    assert_texture_pixels(&mut renderer, 5, [128, 128, 128, 255]);
+    let Data::GpuF32(value) = renderer.render_frame(output(8)).unwrap().data else {
+        panic!("expected a GPU scalar");
+    };
+    let readback = readback_buffer(&renderer, 4);
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(&value.0, 0, &readback, 0, 4);
+    renderer.queue().submit([encoder.finish()]);
+    assert_eq!(
+        f32::from_le_bytes(read_mapped(&renderer, &readback).try_into().unwrap()),
+        2.5
+    );
+
+    let Data::CpuF32(scaled) = renderer.render_frame(output(9)).unwrap().data else {
+        panic!("expected a CPU scalar");
+    };
+    assert_eq!(scaled.0, 2.5);
+    let Data::CpuF32(minimum) = renderer.render_frame(output(14)).unwrap().data else {
+        panic!("expected the minimum CPU scalar");
+    };
+    assert_eq!(minimum.0, 0.75);
+    let Data::CpuString(joined) = renderer.render_frame(output(12)).unwrap().data else {
+        panic!("expected a CPU string");
+    };
+    assert_eq!(joined.0, "虹 plane");
+    assert!(matches!(
+        renderer.render_frame(output(13)),
+        Err(GraphError::IncompatiblePorts { .. })
+    ));
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn evaluates_independent_branches_concurrently() {
+    let mut renderer = open_renderer();
+    let rendezvous = Arc::new((Mutex::new(0), Condvar::new()));
+    let mut graph = Graph::default();
+    graph.nodes.insert(NodeId(1), Box::new(ConstantF32(2.0)));
+    graph
+        .nodes
+        .insert(NodeId(2), Box::new(ParallelProbe(rendezvous.clone())));
+    graph
+        .nodes
+        .insert(NodeId(3), Box::new(ParallelProbe(rendezvous.clone())));
+    graph.nodes.insert(NodeId(4), Box::new(AddF32));
+    connect(&mut graph, 1, 2, 0);
+    connect(&mut graph, 1, 3, 0);
+    connect(&mut graph, 2, 4, 0);
+    connect(&mut graph, 3, 4, 1);
+    renderer.set_graph(graph);
+
+    for _ in 0..2 {
+        *rendezvous.0.lock().unwrap() = 0;
+        let frame = renderer.render_frame(output(4)).unwrap();
+        assert!(matches!(frame.data, Data::CpuF32(CpuF32Data(4.0))));
+    }
+}
+
+struct ParallelProbe(Arc<(Mutex<usize>, Condvar)>);
+
+impl Operator for ParallelProbe {
+    fn display_name(&self) -> &str {
+        "Parallel probe"
+    }
+
+    fn port_specs(&self) -> PortSpecs {
+        let scalar = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec));
+        PortSpecs {
+            inputs: vec![(scalar, InputRequirement::Required)],
+            outputs: vec![scalar],
+        }
+    }
+
+    fn evaluate(&self, _: &wgpu::Device, mut inputs: Vec<Option<Data>>) -> EvaluationResult {
+        let (started, ready) = &*self.0;
+        let mut count = started.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (count, _) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 2)
+            .unwrap();
+        assert_eq!(
+            *count, 2,
+            "both independent operators must enter evaluate together"
+        );
+        Ok((
+            vec![inputs.pop().flatten().expect("upstream scalar evaluated")],
+            Vec::new(),
+        ))
+    }
+}
+
+fn open_renderer() -> Renderer {
+    ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(2).build());
+    futures::executor::block_on(Renderer::new()).expect("open headless device")
+}
+
+fn connect(graph: &mut Graph, source: u64, destination: u64, input: usize) {
+    graph.edges.push(Edge {
+        source: output(source),
+        destination: InputPort {
+            node: NodeId(destination),
+            index: input,
+        },
+    });
+}
+
+fn output(node: u64) -> OutputPort {
+    OutputPort {
+        node: NodeId(node),
+        index: 0,
+    }
+}
+
+fn assert_texture_pixels(renderer: &mut Renderer, node: u64, expected: [u8; 4]) {
+    let Data::GpuTexture2D(value) = renderer.render_frame(output(node)).unwrap().data else {
+        panic!("expected a texture");
+    };
+    assert_submitted_texture_pixels(renderer, &value.resource, expected);
+}
+
+fn assert_submitted_texture_pixels(
+    renderer: &Renderer,
+    texture: &wgpu::Texture,
+    expected: [u8; 4],
+) {
+    let [width, height] = SIZE;
+    let stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer = readback_buffer(renderer, u64::from(stride * height));
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    renderer.queue().submit([encoder.finish()]);
+    let bytes = read_mapped(renderer, &buffer);
+    for row in bytes.chunks_exact(stride as usize) {
+        for pixel in row[..(width * 4) as usize].chunks_exact(4) {
+            assert_eq!(pixel, expected);
+        }
+    }
+}
+
+fn readback_buffer(renderer: &Renderer, size: u64) -> wgpu::Buffer {
+    renderer.device().create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn read_mapped(renderer: &Renderer, buffer: &wgpu::Buffer) -> Vec<u8> {
+    let (send, receive) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            send.send(result).unwrap()
+        });
+    renderer
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    receive.recv().unwrap().unwrap();
+    buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("read mapped buffer")
+        .to_vec()
+}

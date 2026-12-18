@@ -1,0 +1,17 @@
+[package]
+name = "bevy_wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "async_executor", "bevy_asset", "bevy_core_pipeline", "bevy_sprite_render", "bevy_window",
+] }
+kaleido_plugin_wasm = { path = "../../crates/kaleido_plugin_wasm" }
+wasdk = "=0.2.0"
+wasdk-wgpu = "=0.2.0"
+wgpu = { version = "30", default-features = false }
