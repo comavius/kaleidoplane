@@ -1,5 +1,7 @@
 //! Operators for graph nodes.
 
+use std::{any::Any, fmt, sync::Arc};
+
 use crate::data::Data;
 use crate::data_spec::DataSpec;
 use crate::data_type::DataType;
@@ -35,6 +37,28 @@ pub struct PortSpecs {
 pub type EvaluationResult =
     Result<(Vec<Data>, Vec<wgpu::CommandBuffer>), Box<dyn std::error::Error + Send + Sync>>;
 
+/// An operator's editor factory, transported across threads without a UI dependency.
+#[derive(Clone)]
+pub struct DetailedView(Arc<dyn Any + Send + Sync>);
+
+impl DetailedView {
+    pub fn new<T: Any + Send + Sync>(view: T) -> Self {
+        Self(Arc::new(view))
+    }
+
+    pub fn get<T: Any + Clone + Send + Sync>(&self) -> Option<T> {
+        self.0.downcast_ref::<T>().cloned()
+    }
+}
+
+impl fmt::Debug for DetailedView {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DetailedView")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Evaluates a graph node and records any GPU work for the runtime to submit.
 ///
 /// Operators can be moved between threads and accessed through shared references.
@@ -47,6 +71,11 @@ pub trait Operator: Send + Sync {
 
     /// Returns the size-resolved specifications for the input and output ports.
     fn port_specs(&self) -> PortSpecs;
+
+    /// Returns an optional editor factory for the graph viewer.
+    fn detailed_view_factory(&self) -> Option<DetailedView> {
+        None
+    }
 
     /// Consumes inputs and returns outputs in port order and command buffers in submission order.
     ///

@@ -10,12 +10,12 @@ use super::{
     window_renderer::WindowRenderer,
 };
 
-pub(super) enum Compositor {
+pub enum Compositor {
     Vulkan(Box<VulkanCompositor>),
     Stock(Box<iced_wgpu::window::Compositor>),
 }
 
-pub(super) struct VulkanCompositor {
+pub struct VulkanCompositor {
     instance: wgpu::Instance,
     device: wgpu::Device,
     engine: iced_wgpu::Engine,

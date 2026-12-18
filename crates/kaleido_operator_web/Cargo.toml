@@ -6,7 +6,10 @@ edition = "2024"
 [target.'cfg(target_os = "linux")'.dependencies]
 dpi = "0.1"
 euclid = "0.22"
+iced = { version = "0.14", default-features = false }
+iced_core = "0.14"
 kaleido_core = { path = "../kaleido_core" }
+kaleido_studio = { path = "../kaleido_studio" }
 libc = "0.2"
 servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "harfrust", "js_jit", "webgl"] }
 url = "2"

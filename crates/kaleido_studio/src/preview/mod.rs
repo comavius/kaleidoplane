@@ -1,4 +1,5 @@
 mod compositor;
+pub mod detail;
 mod graph;
 mod linux;
 mod producer;
@@ -17,11 +18,12 @@ use iced::widget::{button, center, column, container, responsive, row, shader, s
 use iced::{Color, Element, Fill, Point, Subscription, Task, Theme, Vector, window};
 use iced_nodegraph::{FocusOptions, FocusTarget, focus};
 use kaleido_core::{
-    graph::OutputPort,
+    graph::{NodeId, OutputPort},
     renderer::{OutputValue, RenderSessionFactory},
 };
 
 use self::{
+    detail::{DetailContext, EditorMessage, ErasedEditor},
     graph::{GRAPH_ID, GraphIds, NodeKey, Scene},
     viewer::Viewer,
     window_renderer::WindowRenderer,
@@ -35,6 +37,7 @@ struct Snapshot {
     values: HashMap<OutputPort, OutputValue>,
     displayable: HashSet<OutputPort>,
     preview_windows: HashMap<OutputPort, window::Id>,
+    detail_previews: HashSet<OutputPort>,
     node_errors: Vec<String>,
     error: Option<String>,
 }
@@ -45,13 +48,23 @@ struct State {
     frame_interval: Duration,
     positions: HashMap<NodeKey, Point>,
     main_window: window::Id,
+    detail_windows: HashMap<window::Id, OpenDetail>,
     fitted: bool,
+}
+
+struct OpenDetail {
+    node: NodeId,
+    title: String,
+    editor: Box<dyn ErasedEditor>,
+    previews: Vec<OutputPort>,
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     Frame,
     OpenPreview(OutputPort),
+    OpenDetail(NodeId),
+    Edit(window::Id, EditorMessage),
     Close(window::Id),
     Fit,
     Move(Vector, Vec<NodeKey>),
@@ -72,6 +85,7 @@ pub(super) fn run(open: RenderSessionFactory, frame_interval: Duration) -> iced:
                     frame_interval,
                     positions: HashMap::new(),
                     main_window,
+                    detail_windows: HashMap::new(),
                     fitted: false,
                 },
                 task.discard(),
@@ -83,6 +97,8 @@ pub(super) fn run(open: RenderSessionFactory, frame_interval: Duration) -> iced:
     .title(|state: &State, id| {
         if id == state.main_window {
             "Kaleido Studio".to_owned()
+        } else if let Some(detail) = state.detail_windows.get(&id) {
+            detail.title.clone()
         } else {
             "Kaleido Texture Preview".to_owned()
         }
@@ -100,6 +116,9 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
     match message {
         Message::Fit => fit_graph(),
         Message::Frame => {
+            for detail in state.detail_windows.values_mut() {
+                detail.editor.refresh();
+            }
             if !state.fitted && state.shared.lock().expect("graph snapshot").scene.is_some() {
                 state.fitted = true;
                 return fit_graph();
@@ -122,16 +141,62 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             snapshot.preview_windows.insert(port, id);
             task.discard()
         }
+        Message::OpenDetail(node) => {
+            if let Some((&id, _)) = state
+                .detail_windows
+                .iter()
+                .find(|(_, window)| window.node == node)
+            {
+                return window::gain_focus(id);
+            }
+            let mut snapshot = state.shared.lock().expect("graph snapshot");
+            let Some((title, factory)) =
+                snapshot.scene.as_ref().and_then(|scene| scene.detail(node))
+            else {
+                return Task::none();
+            };
+            let (id, task) = window::open(window::Settings {
+                size: (960.0, 640.0).into(),
+                exit_on_close_request: false,
+                ..Default::default()
+            });
+            let previews: Vec<_> = factory
+                .outputs
+                .iter()
+                .map(|&index| OutputPort { node, index })
+                .collect();
+            snapshot.detail_previews.extend(previews.iter().copied());
+            drop(snapshot);
+            state.detail_windows.insert(
+                id,
+                OpenDetail {
+                    node,
+                    title: format!("{title} · Edit"),
+                    editor: factory.open(),
+                    previews,
+                },
+            );
+            task.discard()
+        }
+        Message::Edit(id, message) => {
+            if let Some(detail) = state.detail_windows.get_mut(&id) {
+                detail.editor.update(&message);
+            }
+            Task::none()
+        }
         Message::Close(id) => {
             if id == state.main_window {
                 return iced::exit();
             }
-            state
-                .shared
-                .lock()
-                .expect("graph snapshot")
-                .preview_windows
-                .retain(|_, window| *window != id);
+            let mut snapshot = state.shared.lock().expect("graph snapshot");
+            snapshot.preview_windows.retain(|_, window| *window != id);
+            if let Some(detail) = state.detail_windows.remove(&id) {
+                for port in &detail.previews {
+                    snapshot.detail_previews.remove(port);
+                }
+                drop(snapshot);
+                drop(detail);
+            }
             window::close(id)
         }
         Message::Move(delta, nodes) => {
@@ -159,7 +224,6 @@ fn fit_graph() -> Task<Message> {
 }
 
 fn view(state: &State, id: window::Id) -> Element<'_, Message, Theme, WindowRenderer> {
-    let snapshot = state.shared.lock().expect("graph snapshot");
     // A visible window keeps receiving frames even when Studio is hidden.
     let driver = shader::Shader::new(Viewer::driver(
         state.shared.clone(),
@@ -168,6 +232,23 @@ fn view(state: &State, id: window::Id) -> Element<'_, Message, Theme, WindowRend
     ))
     .width(1)
     .height(1);
+    if let Some(detail) = state.detail_windows.get(&id) {
+        let context = DetailContext {
+            shared: state.shared.clone(),
+            node: detail.node,
+        };
+        return stack![
+            detail
+                .editor
+                .view(context)
+                .map(move |message| Message::Edit(id, message)),
+            driver
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into();
+    }
+    let snapshot = state.shared.lock().expect("graph snapshot");
     if id != state.main_window {
         let source = snapshot
             .preview_windows

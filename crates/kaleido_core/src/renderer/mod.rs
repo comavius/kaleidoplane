@@ -1,10 +1,10 @@
 //! Graph metadata and frame exchange between a renderer and its viewer.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{any::Any, collections::HashMap, sync::Arc};
 
 use crate::{
     graph::{Edge, NodeId, OutputPort},
-    operator::PortSpecs,
+    operator::{DetailedView, PortSpecs},
 };
 
 pub type RenderResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -30,6 +30,13 @@ pub struct OperatorDescription {
     pub name: String,
     pub ports: PortSpecs,
     pub issue: Option<OperatorIssue>,
+    pub detailed_view: Option<DetailedView>,
+}
+
+impl OperatorDescription {
+    pub fn detailed_view<T: Any + Clone + Send + Sync>(&self) -> Option<T> {
+        self.detailed_view.as_ref()?.get()
+    }
 }
 
 /// Why a node in the graph view stopped producing output.

@@ -5365,7 +5365,10 @@ version = "0.1.0"
 dependencies = [
  "dpi",
  "euclid",
+ "iced",
+ "iced_core",
  "kaleido_core",
+ "kaleido_studio",
  "libc",
  "servo",
  "url",

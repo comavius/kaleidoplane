@@ -11,7 +11,9 @@ use kaleido_core::{
     renderer::{GraphDescription, OperatorDescription, OperatorIssue, OutputValue as Value},
 };
 
-use super::{Message, State, viewer::Viewer, window_renderer::WindowRenderer};
+use super::{
+    Message, State, detail::DetailedView, viewer::Viewer, window_renderer::WindowRenderer,
+};
 
 pub(super) const GRAPH_ID: &str = "kaleido-render-graph";
 
@@ -48,6 +50,11 @@ pub(super) struct Scene {
 impl Scene {
     pub(super) fn position(&self, key: NodeKey) -> Option<Point> {
         self.positions.get(&key).copied()
+    }
+
+    pub(super) fn detail(&self, node: NodeId) -> Option<(String, DetailedView)> {
+        let operator = self.operators.iter().find(|operator| operator.id == node)?;
+        Some((operator.name.clone(), editor(operator)?))
     }
 
     pub(super) fn from_description(
@@ -104,6 +111,10 @@ pub(super) fn view(
                 )
                 .style(container::rounded_box),
             );
+        }
+        if editor(operator).is_some() {
+            title = title
+                .push(button(text("Edit").size(12)).on_press(Message::OpenDetail(operator.id)));
         }
         let body = column(
             std::iter::once(title.into())
@@ -180,6 +191,13 @@ pub(super) fn view(
         edge_id += 1;
     }
     graph.into()
+}
+
+fn editor(operator: &OperatorDescription) -> Option<DetailedView> {
+    if operator.issue.is_some() {
+        return None;
+    }
+    operator.detailed_view::<DetailedView>()
 }
 
 fn data_body(

@@ -1,6 +1,9 @@
 #[cfg(target_os = "linux")]
 mod preview;
 
+#[cfg(target_os = "linux")]
+pub use preview::detail;
+
 /// Runs the studio on the main thread until its window closes.
 pub fn run() -> iced::Result {
     iced::application(|| (), |_: &mut (), _: std::convert::Infallible| (), view)

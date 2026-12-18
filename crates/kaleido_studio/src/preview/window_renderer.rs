@@ -7,7 +7,7 @@ use iced_graphics::{
 
 use super::compositor::Compositor;
 
-pub(super) struct WindowRenderer(pub iced_wgpu::Renderer);
+pub struct WindowRenderer(pub(super) iced_wgpu::Renderer);
 
 impl compositor::Default for WindowRenderer {
     type Compositor = Compositor;

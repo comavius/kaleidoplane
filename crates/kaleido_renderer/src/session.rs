@@ -213,6 +213,7 @@ fn describe_graph(graph: &Graph) -> GraphDescription {
             name: operator.display_name().to_owned(),
             ports: operator.port_specs(),
             issue: None,
+            detailed_view: operator.detailed_view_factory(),
         })
         .collect();
     operators.sort_by_key(|operator| operator.id.0);

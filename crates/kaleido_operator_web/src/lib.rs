@@ -3,13 +3,14 @@
 #![cfg(target_os = "linux")]
 
 mod browser;
+mod editor;
 
 use std::sync::Arc;
 
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{DetailedView, EvaluationResult, Operator, PortSpecs},
     renderer::RenderResult,
 };
 use url::Url;
@@ -77,6 +78,15 @@ impl Operator for WebOperator {
                 },
             ))],
         }
+    }
+
+    fn detailed_view_factory(&self) -> Option<DetailedView> {
+        let (browser, frame, size) = (self.browser, self.frame.clone(), self.size);
+        Some(DetailedView::new(
+            kaleido_studio::detail::DetailedView::new([0], move || {
+                editor::WebEditor::new(browser, frame.clone(), size)
+            }),
+        ))
     }
 
     fn evaluate(&self, device: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {

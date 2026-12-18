@@ -3,7 +3,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex, OnceLock,
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -13,18 +13,51 @@ use dpi::PhysicalSize;
 use euclid::{Box2D, Point2D};
 use kaleido_core::renderer::RenderResult;
 use servo::{
-    EventLoopWaker, Preferences, RenderingContext, RgbaImage, Servo, ServoBuilder,
+    Cursor, DeviceIntRect, EmbedderControl, EmbedderControlId, EventLoopWaker, InputEvent,
+    InputMethodType, Preferences, RenderingContext, RgbaImage, Servo, ServoBuilder,
     SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate,
 };
 use url::Url;
 
-#[derive(Default)]
 pub(crate) struct LatestFrame {
     pixels: Mutex<Option<Arc<RgbaImage>>>,
+    status: Mutex<PageStatus>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PageStatus {
+    pub url: Arc<Url>,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub cursor: Cursor,
+    pub ime: Option<ImeField>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ImeField {
+    pub bounds: DeviceIntRect,
+    pub secure: bool,
+}
+
+impl LatestFrame {
+    pub fn status(&self) -> PageStatus {
+        self.status.lock().expect("Web page status").clone()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Action {
+    Navigate(Url),
+    Back,
+    Forward,
+    Reload,
+    Focus(bool),
+    Input(InputEvent),
 }
 
 pub(crate) struct Browser {
     requests: SyncSender<Request>,
+    controls: Sender<(Arc<LatestFrame>, Action)>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -51,6 +84,7 @@ impl Browser {
         BROWSER
             .get_or_init(|| {
                 let (requests, incoming) = mpsc::sync_channel(1);
+                let (controls, actions) = mpsc::channel();
                 // Join Servo before process teardown destroys SpiderMonkey's native globals.
                 // SAFETY: this function has C ABI, remains valid for the life of
                 // the process, and handles the absence of a running worker.
@@ -60,9 +94,10 @@ impl Browser {
                 let waker = BrowserWaker(requests.clone());
                 let worker = thread::Builder::new()
                     .name("kaleido-servo".into())
-                    .spawn(move || run(incoming, waker))?;
+                    .spawn(move || run(incoming, actions, waker))?;
                 Ok(Self {
                     requests,
+                    controls,
                     worker: Mutex::new(Some(worker)),
                 })
             })
@@ -85,6 +120,14 @@ impl Browser {
         if self.requests.send(Request::Close { frame, done }).is_ok() {
             let _ = closed.recv();
         }
+    }
+
+    pub(crate) fn control(&self, frame: Arc<LatestFrame>, action: Action) -> RenderResult<()> {
+        self.controls
+            .send((frame, action))
+            .map_err(|_| "Servo worker stopped")?;
+        let _ = self.requests.try_send(Request::Wake);
+        Ok(())
     }
 
     pub(crate) fn frame(&self, frame: &LatestFrame) -> RenderResult<Option<Arc<RgbaImage>>> {
@@ -122,7 +165,11 @@ extern "C" fn shutdown_browser() {
     }
 }
 
-fn run(requests: Receiver<Request>, waker: BrowserWaker) {
+fn run(
+    requests: Receiver<Request>,
+    actions: Receiver<(Arc<LatestFrame>, Action)>,
+    waker: BrowserWaker,
+) {
     let servo = ServoBuilder::default()
         .event_loop_waker(Box::new(waker))
         .preferences(Preferences {
@@ -154,6 +201,11 @@ fn run(requests: Receiver<Request>, waker: BrowserWaker) {
             Request::Shutdown => return,
         }
 
+        for (frame, action) in actions.try_iter() {
+            if let Some(page) = pages.iter().find(|page| Arc::ptr_eq(&frame, &page.frame)) {
+                page.control(action);
+            }
+        }
         servo.spin_event_loop();
         for page in &pages {
             page.paint_if_ready();
@@ -184,19 +236,53 @@ impl EventLoopWaker for BrowserWaker {
     }
 }
 
-#[derive(Default)]
-struct FrameReady(Cell<bool>);
+struct PageDelegate {
+    ready: Cell<bool>,
+    frame: Arc<LatestFrame>,
+    ime_id: Cell<Option<EmbedderControlId>>,
+}
 
-impl WebViewDelegate for FrameReady {
+impl WebViewDelegate for PageDelegate {
     fn notify_new_frame_ready(&self, _: WebView) {
-        self.0.set(true);
+        self.ready.set(true);
+    }
+
+    fn notify_url_changed(&self, _: WebView, url: Url) {
+        self.frame.status.lock().expect("Web page status").url = Arc::new(url);
+    }
+
+    fn notify_history_changed(&self, _: WebView, entries: Vec<Url>, current: usize) {
+        let mut status = self.frame.status.lock().expect("Web page status");
+        status.can_go_back = current > 0;
+        status.can_go_forward = current + 1 < entries.len();
+    }
+
+    fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
+        self.frame.status.lock().expect("Web page status").cursor = cursor;
+    }
+
+    fn show_embedder_control(&self, _: WebView, control: EmbedderControl) {
+        if let EmbedderControl::InputMethod(field) = control {
+            self.ime_id.set(Some(field.id()));
+            self.frame.status.lock().expect("Web page status").ime = Some(ImeField {
+                bounds: field.position(),
+                secure: matches!(field.input_method_type(), InputMethodType::Password),
+            });
+        }
+    }
+
+    fn hide_embedder_control(&self, _: WebView, id: EmbedderControlId) {
+        if self.ime_id.get() == Some(id) {
+            self.ime_id.set(None);
+            self.frame.status.lock().expect("Web page status").ime = None;
+        }
     }
 }
 
 struct WebPage {
     view: WebView,
     surface: Rc<SoftwareRenderingContext>,
-    ready: Rc<FrameReady>,
+    delegate: Rc<PageDelegate>,
     frame: Arc<LatestFrame>,
 }
 
@@ -206,21 +292,53 @@ impl WebPage {
         let surface = SoftwareRenderingContext::new(PhysicalSize::new(width, height))
             .map_err(|error| format!("Could not create Servo's offscreen context: {error:?}"))?;
         let surface = Rc::new(surface);
-        let ready = Rc::new(FrameReady::default());
+        let frame = Arc::new(LatestFrame {
+            pixels: Mutex::new(None),
+            status: Mutex::new(PageStatus {
+                url: Arc::new(url.clone()),
+                can_go_back: false,
+                can_go_forward: false,
+                cursor: Cursor::Default,
+                ime: None,
+            }),
+        });
+        let delegate = Rc::new(PageDelegate {
+            ready: Cell::new(false),
+            frame: frame.clone(),
+            ime_id: Cell::new(None),
+        });
         let view = WebViewBuilder::new(servo, surface.clone())
             .url(url)
-            .delegate(ready.clone())
+            .delegate(delegate.clone())
             .build();
         Ok(Self {
             view,
             surface,
-            ready,
-            frame: Arc::new(LatestFrame::default()),
+            delegate,
+            frame,
         })
     }
 
+    fn control(&self, action: Action) {
+        match action {
+            Action::Navigate(url) => self.view.load(url),
+            Action::Back if self.view.can_go_back() => {
+                self.view.go_back(1);
+            }
+            Action::Forward if self.view.can_go_forward() => {
+                self.view.go_forward(1);
+            }
+            Action::Back | Action::Forward => {}
+            Action::Reload => self.view.reload(),
+            Action::Focus(focused) => self.view.set_focused(focused),
+            Action::Input(event) => {
+                self.view.notify_input_event(event);
+            }
+        }
+    }
+
     fn paint_if_ready(&self) {
-        if !self.ready.0.take() {
+        if !self.delegate.ready.take() {
             return;
         }
         let size = self.surface.size();

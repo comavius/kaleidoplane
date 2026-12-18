@@ -14,3 +14,7 @@ nix develop .#web --command cargo run -p kaleidoplane --features web -- --web 80
 
 Servo は専用スレッドの OpenGL コンテキストで WebGL / WebGL 2 を含むページを描画します。
 RGBA を CPU に読み戻し、出力テクスチャへのコピーを Kaleido のグラフとまとめて submit します。
+
+Web ノード右上の `Edit` を押すと、ブラウザの操作ウィンドウが開きます。
+戻る・進む・再読み込みや URL の入力に加え、ページ内のクリック、スクロール、
+キーボード入力ができます。操作したページはグラフの出力にも反映されます。

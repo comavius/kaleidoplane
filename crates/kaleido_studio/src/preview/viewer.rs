@@ -55,7 +55,7 @@ impl Viewer {
     }
 }
 
-impl shader::Program<super::Message> for Viewer {
+impl<Message> shader::Program<Message> for Viewer {
     type State = Option<Instant>;
     type Primitive = Self;
 
@@ -65,7 +65,7 @@ impl shader::Program<super::Message> for Viewer {
         event: &Event,
         _: Rectangle,
         _: mouse::Cursor,
-    ) -> Option<shader::Action<super::Message>> {
+    ) -> Option<shader::Action<Message>> {
         let (_, interval) = self.driver.as_ref()?;
         let Event::Window(window::Event::RedrawRequested(at)) = event else {
             return None;
@@ -266,14 +266,14 @@ impl Pipeline {
                 }
             }
         }
+        let snapshot = shared.lock().expect("graph snapshot");
         worker.release(Acknowledgement {
             releases: released,
-            open_previews: shared
-                .lock()
-                .expect("graph snapshot")
+            open_previews: snapshot
                 .preview_windows
                 .keys()
                 .copied()
+                .chain(snapshot.detail_previews.iter().copied())
                 .collect(),
         })?;
         Ok(Some(frame))
