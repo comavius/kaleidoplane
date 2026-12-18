@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use iced::widget::{column, container, row, shader, text};
+use iced::widget::{column, container, row, shader, text, tooltip};
 use iced::{Element, Fill, Point, Theme};
 use iced_nodegraph::{
     Ids, NodeGraph, NodeStyle, PinDirection, PinRef, PinSide, edge, node, node_pin,
@@ -8,7 +8,7 @@ use iced_nodegraph::{
 use kaleido_core::{
     data_spec::{CpuDataSpec, DataSpec, GpuDataSpec},
     graph::{Edge, NodeId, OutputPort},
-    renderer::{GraphDescription, OperatorDescription, OutputValue as Value},
+    renderer::{GraphDescription, OperatorDescription, OperatorIssue, OutputValue as Value},
 };
 
 use super::{Message, State, viewer::Viewer, window_renderer::WindowRenderer};
@@ -84,8 +84,28 @@ pub(super) fn view(
     let mut edge_id = 0;
     for operator in &scene.operators {
         let operator_key = NodeKey::Operator(operator.id);
+        let mut title = row![text(operator.name.clone()).size(17).width(Fill)]
+            .spacing(6)
+            .align_y(iced::Center);
+        if let Some(issue) = &operator.issue {
+            let reason = match issue {
+                OperatorIssue::Failed(message) => message.clone(),
+                OperatorIssue::Blocked => "Skipped because an upstream operator failed".to_owned(),
+            };
+            let warning = text("⚠︎").size(17).style(|theme: &Theme| text::Style {
+                color: Some(theme.palette().warning),
+            });
+            title = title.push(
+                tooltip(
+                    warning,
+                    container(text(reason).size(13)).max_width(360),
+                    tooltip::Position::Top,
+                )
+                .style(container::rounded_box),
+            );
+        }
         let body = column(
-            std::iter::once(text(operator.name.clone()).size(17).into())
+            std::iter::once(title.into())
                 .chain(
                     operator
                         .ports
@@ -128,7 +148,13 @@ pub(super) fn view(
                 index,
             };
             let data_key = NodeKey::Data(port);
-            let body = data_body(state, port, spec, values.get(&port));
+            let body = data_body(
+                state,
+                port,
+                spec,
+                values.get(&port),
+                operator.issue.is_some(),
+            );
             graph =
                 graph.push_node(node(data_key, position(data_key), body).style(NodeStyle::output));
             graph = graph.push_edge(edge(
@@ -159,6 +185,7 @@ fn data_body(
     port: OutputPort,
     spec: DataSpec,
     value: Option<&Value>,
+    unavailable: bool,
 ) -> GraphElement<'static> {
     let content: GraphElement<'static> = match value {
         Some(Value::Text(value)) => text(value.clone()).size(18).into(),
@@ -174,6 +201,7 @@ fn data_body(
             .spacing(4)
             .into()
         }
+        None if unavailable => text("No output").size(12).into(),
         None => text("Waiting for output").size(12).into(),
     };
 

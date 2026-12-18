@@ -23,5 +23,17 @@ fn view(_: &()) -> iced::Element<'_, std::convert::Infallible> {
 pub unsafe fn run_with_renderer(
     open: kaleido_core::renderer::RenderSessionFactory,
 ) -> iced::Result {
-    preview::run(open)
+    preview::run(open, std::time::Duration::from_millis(400))
+}
+
+/// Runs Studio with the given minimum interval between presented graph frames.
+///
+/// # Safety
+/// The factory and session must satisfy the requirements of [`run_with_renderer`].
+#[cfg(target_os = "linux")]
+pub unsafe fn run_with_renderer_at_interval(
+    open: kaleido_core::renderer::RenderSessionFactory,
+    frame_interval: std::time::Duration,
+) -> iced::Result {
+    preview::run(open, frame_interval)
 }

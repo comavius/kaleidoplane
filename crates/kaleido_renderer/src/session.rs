@@ -1,19 +1,20 @@
 use std::{collections::HashMap, sync::mpsc};
 
-use crate::Renderer;
+use crate::{GraphError, Renderer};
 use kaleido_core::{
     data::Data,
     graph::{Graph, OutputPort},
     renderer::{
-        GraphDescription, OperatorDescription, OutputValue, RenderResult, RenderSession,
-        RendererFrame, TextureFrame,
+        GraphDescription, OperatorDescription, OperatorIssue, OutputValue, RenderResult,
+        RenderSession, RendererFrame, TextureFrame,
     },
 };
 
 /// Evaluates a graph and exposes its values and GPU textures.
 pub struct GraphSession {
     renderer: Renderer,
-    graph: Option<GraphDescription>,
+    graph: GraphDescription,
+    graph_changed: bool,
 }
 
 impl GraphSession {
@@ -22,7 +23,8 @@ impl GraphSession {
         renderer.set_graph(graph);
         Self {
             renderer,
-            graph: Some(description),
+            graph: description,
+            graph_changed: true,
         }
     }
 }
@@ -30,8 +32,26 @@ impl GraphSession {
 impl RenderSession for GraphSession {
     fn next_frame(&mut self) -> RenderResult<RendererFrame> {
         let frame = self.renderer.render_graph()?;
+        let mut errors = Vec::with_capacity(frame.errors.len());
         if !frame.errors.is_empty() {
-            self.graph = Some(describe_graph(self.renderer.graph()));
+            let mut failed = HashMap::new();
+            for error in frame.errors {
+                let message = error.to_string();
+                if let GraphError::Evaluation { node, .. } | GraphError::OutputCount { node, .. } =
+                    error
+                {
+                    failed.insert(node, message.clone());
+                }
+                errors.push(message);
+            }
+            for operator in &mut self.graph.operators {
+                if let Some(message) = failed.remove(&operator.id) {
+                    operator.issue = Some(OperatorIssue::Failed(message));
+                } else if operator.issue.is_none() && self.renderer.blocked.contains(&operator.id) {
+                    operator.issue = Some(OperatorIssue::Blocked);
+                }
+            }
+            self.graph_changed = true;
         }
         let values = inspect_values(&self.renderer, &frame.outputs)?;
         let textures = frame
@@ -46,12 +66,8 @@ impl RenderSession for GraphSession {
             })
             .collect();
         Ok(RendererFrame {
-            graph: self.graph.take(),
-            errors: frame
-                .errors
-                .into_iter()
-                .map(|error| error.to_string())
-                .collect(),
+            graph: std::mem::take(&mut self.graph_changed).then(|| self.graph.clone()),
+            errors,
             values,
             textures,
         })
@@ -183,6 +199,7 @@ fn describe_graph(graph: &Graph) -> GraphDescription {
             id,
             name: operator.display_name().to_owned(),
             ports: operator.port_specs(),
+            issue: None,
         })
         .collect();
     operators.sort_by_key(|operator| operator.id.0);

@@ -20,6 +20,7 @@ type TextureReleases = HashMap<OutputPort, SyncToken>;
 
 pub(super) struct PreviewFrame {
     pub graph: Option<GraphDescription>,
+    pub errors: Vec<String>,
     pub values: HashMap<OutputPort, OutputValue>,
     pub textures: HashMap<OutputPort, PublishedTexture>,
 }
@@ -96,6 +97,7 @@ fn run(
         let frame = session.next_frame()?;
         let mut preview = PreviewFrame {
             graph: frame.graph,
+            errors: frame.errors,
             values: frame.values,
             textures: HashMap::new(),
         };

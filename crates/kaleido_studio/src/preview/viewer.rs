@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, fmt, sync::Arc};
 
-use iced::{Rectangle, mouse, wgpu, widget::shader};
+use iced::{Event, Rectangle, mouse, wgpu, widget::shader, window};
 use kaleido_core::graph::OutputPort;
 use kaleido_core::renderer::RenderSessionFactory;
 use wgpu::hal::{api::Vulkan, vulkan as hal};
@@ -18,7 +18,8 @@ use super::{
 pub(super) struct Viewer {
     shared: Shared,
     port: Option<OutputPort>,
-    open: Option<RenderSessionFactory>,
+    driver: Option<(RenderSessionFactory, Duration)>,
+    redraw_at: Option<Instant>,
 }
 
 impl fmt::Debug for Viewer {
@@ -31,11 +32,16 @@ impl fmt::Debug for Viewer {
 }
 
 impl Viewer {
-    pub(super) fn driver(shared: Shared, open: RenderSessionFactory) -> Self {
+    pub(super) fn driver(
+        shared: Shared,
+        open: RenderSessionFactory,
+        frame_interval: Duration,
+    ) -> Self {
         Self {
             shared,
             port: None,
-            open: Some(open),
+            driver: Some((open, frame_interval)),
+            redraw_at: None,
         }
     }
 
@@ -43,17 +49,39 @@ impl Viewer {
         Self {
             shared,
             port: Some(port),
-            open: None,
+            driver: None,
+            redraw_at: None,
         }
     }
 }
 
 impl shader::Program<super::Message> for Viewer {
-    type State = ();
+    type State = Option<Instant>;
     type Primitive = Self;
 
-    fn draw(&self, _: &(), _: mouse::Cursor, _: Rectangle) -> Self {
-        self.clone()
+    fn update(
+        &self,
+        redraw_at: &mut Self::State,
+        event: &Event,
+        _: Rectangle,
+        _: mouse::Cursor,
+    ) -> Option<shader::Action<super::Message>> {
+        let (_, interval) = self.driver.as_ref()?;
+        let Event::Window(window::Event::RedrawRequested(at)) = event else {
+            return None;
+        };
+        *redraw_at = Some(*at);
+        if self.shared.lock().expect("graph snapshot").error.is_some() {
+            return None;
+        }
+        Some(shader::Action::request_redraw_at(*at + *interval))
+    }
+
+    fn draw(&self, redraw_at: &Self::State, _: mouse::Cursor, _: Rectangle) -> Self {
+        Self {
+            redraw_at: *redraw_at,
+            ..self.clone()
+        }
     }
 }
 
@@ -131,11 +159,14 @@ impl shader::Primitive for Viewer {
         _: &Rectangle,
         _: &shader::Viewport,
     ) {
-        if Instant::now() < pipeline.next_frame {
+        let Some((open, frame_interval)) = &self.driver else {
+            return;
+        };
+        let redraw_at = self.redraw_at.unwrap_or_else(Instant::now);
+        if redraw_at < pipeline.next_frame {
             return;
         }
         if pipeline.worker.is_none() {
-            let Some(open) = &self.open else { return };
             if self.shared.lock().expect("graph snapshot").error.is_some() {
                 return;
             }
@@ -149,16 +180,17 @@ impl shader::Primitive for Viewer {
         }
         match pipeline.update(device, queue) {
             Ok(Some(frame)) => {
-                // The starter scene advances at a visible pace.
-                pipeline.next_frame = Instant::now() + Duration::from_millis(400);
+                pipeline.next_frame = redraw_at + *frame_interval;
                 let mut shared = self.shared.lock().expect("graph snapshot");
                 if let Some(graph) = frame.graph {
                     shared.scene = Some(Scene::from_description(graph));
                 }
+                shared.node_errors.extend(frame.errors);
                 shared.values = frame.values;
             }
             Ok(None) => {}
             Err(error) => {
+                eprintln!("Kaleido Studio: {error}");
                 self.shared.lock().expect("graph snapshot").error = Some(error);
                 pipeline.worker = None;
             }

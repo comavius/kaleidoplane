@@ -10,6 +10,7 @@ mod worker;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use iced::widget::{button, center, column, container, row, shader, stack, text};
@@ -32,12 +33,14 @@ type Shared = Arc<Mutex<Snapshot>>;
 struct Snapshot {
     scene: Option<Scene>,
     values: HashMap<OutputPort, OutputValue>,
+    node_errors: Vec<String>,
     error: Option<String>,
 }
 
 struct State {
     shared: Shared,
     open: RenderSessionFactory,
+    frame_interval: Duration,
     positions: HashMap<NodeKey, Point>,
     fitted: bool,
 }
@@ -49,11 +52,12 @@ enum Message {
     Move(Vector, Vec<NodeKey>),
 }
 
-pub(super) fn run(open: RenderSessionFactory) -> iced::Result {
+pub(super) fn run(open: RenderSessionFactory, frame_interval: Duration) -> iced::Result {
     iced::application(
         move || State {
             shared: Shared::default(),
             open: open.clone(),
+            frame_interval,
             positions: HashMap::new(),
             fitted: false,
         },
@@ -113,9 +117,13 @@ fn view(state: &State) -> Element<'_, Message, Theme, WindowRenderer> {
         }
     };
     // Keep receiving frames when all texture nodes are outside the graph viewport.
-    let driver = shader::Shader::new(Viewer::driver(state.shared.clone(), state.open.clone()))
-        .width(1)
-        .height(1);
+    let driver = shader::Shader::new(Viewer::driver(
+        state.shared.clone(),
+        state.open.clone(),
+        state.frame_interval,
+    ))
+    .width(1)
+    .height(1);
     let tools = row![
         text("Kaleido Studio").size(20),
         iced::widget::Space::new().width(Fill),
@@ -127,6 +135,9 @@ fn view(state: &State) -> Element<'_, Message, Theme, WindowRenderer> {
         container(tools).padding([8, 14]),
         stack![body, driver].height(Fill)
     ];
+    if !snapshot.node_errors.is_empty() {
+        content = content.push(container(text(snapshot.node_errors.join("\n"))).padding([6, 14]));
+    }
     if snapshot.scene.is_some()
         && let Some(error) = &snapshot.error
     {

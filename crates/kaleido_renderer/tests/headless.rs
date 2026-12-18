@@ -12,9 +12,10 @@ use kaleido_core::{
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
     operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    renderer::{OperatorIssue, OutputValue, RenderSession},
 };
 use kaleido_renderer::{
-    GraphError, Renderer,
+    GraphError, GraphSession, Renderer,
     operator_examples::{
         AddF32, AddGpuF32, ConcatStrings, ConstantF32, ConstantString, CopyTexture2D,
         GrayscaleTexture, MinMaxF32, ScaleF32, SolidColor, UploadF32,
@@ -72,6 +73,40 @@ fn removes_a_failed_operator_and_submits_the_successful_branch() {
 }
 
 struct FailingScalar(Arc<AtomicBool>);
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn session_keeps_failed_and_blocked_nodes_in_the_graph_description() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let mut graph = Graph::default();
+    graph
+        .nodes
+        .insert(NodeId(1), Box::new(FailingScalar(dropped.clone())));
+    graph.nodes.insert(NodeId(2), Box::new(ScaleF32(2.0)));
+    graph.nodes.insert(NodeId(3), Box::new(ConstantF32(3.0)));
+    connect(&mut graph, 1, 2, 0);
+    let edges = graph.edges.clone();
+    let mut session = GraphSession::new(open_renderer(), graph);
+
+    let frame = session.next_frame().unwrap();
+    let description = frame.graph.unwrap();
+    assert_eq!(description.edges, edges);
+    let [failed, blocked, healthy] = description.operators.as_slice() else {
+        panic!("expected all three nodes in the graph description");
+    };
+    assert!(
+        matches!(&failed.issue, Some(OperatorIssue::Failed(message)) if message.contains("test operator failed"))
+    );
+    assert_eq!(blocked.issue, Some(OperatorIssue::Blocked));
+    assert_eq!(healthy.issue, None);
+    assert!(dropped.load(Ordering::Relaxed));
+    assert!(matches!(&frame.values[&output(3)], OutputValue::Text(value) if value == "3.0000"));
+
+    let next = session.next_frame().unwrap();
+    assert!(next.graph.is_none());
+    assert!(next.errors.is_empty());
+    assert_eq!(next.values.len(), 1);
+}
 
 impl Operator for FailingScalar {
     fn display_name(&self) -> &str {
