@@ -2,9 +2,17 @@ use std::{sync::mpsc, time::Duration};
 
 use futures::executor::block_on;
 use kaleido_core::{
-    data::{Data, cpu_f32::CpuF32Data, gpu_buffer::GpuBufferData},
+    data::{
+        Data,
+        cpu_f32::CpuF32Data,
+        cpu_midi::{CpuMidiData, CpuMidiVectorData},
+        gpu_buffer::GpuBufferData,
+    },
     data_spec::{
-        CpuDataSpec, DataSpec, GpuDataSpec, cpu_f32::CpuF32DataSpec, gpu_buffer::GpuBufferDataSpec,
+        CpuDataSpec, DataSpec, GpuDataSpec,
+        cpu_f32::CpuF32DataSpec,
+        cpu_midi::{CpuMidiDataSpec, CpuMidiVectorDataSpec},
+        gpu_buffer::GpuBufferDataSpec,
     },
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
     operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
@@ -152,6 +160,60 @@ fn component() -> Vec<u8> {
         .validate(true)
         .encode()
         .unwrap()
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn midi_values_round_trip_through_guest() {
+    let renderer = block_on(Renderer::new()).unwrap();
+    let midi = DataSpec::Cpu(CpuDataSpec::Midi(CpuMidiDataSpec));
+    let batch = DataSpec::Cpu(CpuDataSpec::MidiVector(CpuMidiVectorDataSpec));
+    let ports = PortSpecs {
+        inputs: vec![
+            (midi, InputRequirement::Required),
+            (batch, InputRequirement::Required),
+        ],
+        outputs: vec![midi, batch],
+    };
+    let guest = WasmOperator::new(
+        renderer.device(),
+        renderer.queue(),
+        "MIDI passthrough",
+        ports,
+        component(),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    let message = CpuMidiData {
+        timestamp_micros: u64::from(u32::MAX) + 1,
+        bytes: vec![0x90, 60, 127],
+    };
+    let sysex = CpuMidiData {
+        timestamp_micros: message.timestamp_micros + 1,
+        bytes: vec![0xf0, 0x7d, 1, 2, 3, 0xf7],
+    };
+    for messages in [vec![message.clone(), sysex], vec![]] {
+        let batch = CpuMidiVectorData { messages };
+        let (outputs, commands) = guest
+            .evaluate(
+                renderer.device(),
+                vec![
+                    Some(Data::CpuMidi(message.clone())),
+                    Some(Data::CpuMidiVector(batch.clone())),
+                ],
+            )
+            .unwrap();
+        let [
+            Data::CpuMidi(output_message),
+            Data::CpuMidiVector(output_batch),
+        ] = outputs.as_slice()
+        else {
+            panic!("expected a MIDI message and batch");
+        };
+        assert_eq!(output_message, &message);
+        assert_eq!(output_batch, &batch);
+        assert!(commands.is_empty());
+    }
 }
 
 #[test]

@@ -24,8 +24,8 @@ pub use wasdk::webgpu;
 /// Input and output values. Handles refer to resources in the current evaluation.
 pub mod data {
     pub use crate::__bindings::kaleido::plugin::data::{
-        BufferShape, Handle, OscArgument, OscMessage, TextureShape, Value, buffer, input, output,
-        output_buffer, output_texture, read, texture, write,
+        BufferShape, Handle, MidiMessage, OscArgument, OscMessage, TextureShape, Value, buffer,
+        input, output, output_buffer, output_texture, read, texture, write,
     };
 
     /// Reads an input value. An unconnected optional port returns `None`.

@@ -6,7 +6,16 @@ struct GraphTest;
 
 impl Operator for GraphTest {
     async fn evaluate() -> Result<(), String> {
-        let source = data::buffer(data::input(0).ok_or("missing source")?);
+        let first = data::input(0).ok_or("missing source")?;
+        if let data::Value::Midi(message) = data::read(first) {
+            let Some(data::Value::MidiVector(batch)) = data::input_value(1) else {
+                return Err("expected a MIDI batch".into());
+            };
+            data::output_value(0, &data::Value::Midi(message));
+            data::output_value(1, &data::Value::MidiVector(batch));
+            return Ok(());
+        }
+        let source = data::buffer(first);
         let destination = data::buffer(data::input(1).ok_or("missing destination")?);
         let control = data::input(2).ok_or("missing control input")?;
         let data::Value::Float(control) = data::read(control) else {

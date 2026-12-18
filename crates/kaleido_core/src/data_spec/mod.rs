@@ -1,6 +1,7 @@
 //! Data types with their runtime sizes determined.
 
 pub mod cpu_f32;
+pub mod cpu_midi;
 pub mod cpu_osc;
 pub mod cpu_string;
 pub mod gpu_buffer;
@@ -11,6 +12,7 @@ pub mod vector;
 
 use self::{
     cpu_f32::CpuF32DataSpec,
+    cpu_midi::{CpuMidiDataSpec, CpuMidiVectorDataSpec},
     cpu_osc::{CpuOscDataSpec, CpuOscVectorDataSpec},
     cpu_string::CpuStringDataSpec,
     gpu_buffer::GpuBufferDataSpec,
@@ -31,6 +33,8 @@ pub enum DataSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CpuDataSpec {
     F32(CpuF32DataSpec),
+    Midi(CpuMidiDataSpec),
+    MidiVector(CpuMidiVectorDataSpec),
     Osc(CpuOscDataSpec),
     OscVector(CpuOscVectorDataSpec),
     String(CpuStringDataSpec),

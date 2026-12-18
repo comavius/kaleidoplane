@@ -39,7 +39,7 @@ cargo build --target wasm32-wasip1 --release
 
 生成した `.wasm` を Kaleido に読み込み、ポートの型とサイズをグラフ側で宣言します。`data::input_value` と `data::output_value` で CPU の値を読み書きできます。データハンドルの有効期間は 1 回の評価です。
 
-プラグイン ABI は `kaleido:plugin@0.3.0` です。旧 ABI の Wasm はこの SDK で再ビルドしてください。
+プラグイン ABI は `kaleido:plugin@0.4.0` です。旧 ABI の Wasm はこの SDK で再ビルドしてください。
 
 ## GPU リソースを使う
 

@@ -1,6 +1,7 @@
 //! Values passed between nodes.
 
 pub mod cpu_f32;
+pub mod cpu_midi;
 pub mod cpu_osc;
 pub mod cpu_string;
 pub mod gpu_buffer;
@@ -11,6 +12,7 @@ pub mod vector;
 
 use self::{
     cpu_f32::CpuF32Data,
+    cpu_midi::{CpuMidiData, CpuMidiVectorData},
     cpu_osc::{CpuOscData, CpuOscVectorData},
     cpu_string::CpuStringData,
     gpu_buffer::GpuBufferData,
@@ -24,6 +26,9 @@ use self::{
 #[derive(Debug, Clone)]
 pub enum Data {
     CpuF32(CpuF32Data),
+    CpuMidi(CpuMidiData),
+    /// A variable-length vector of MIDI messages.
+    CpuMidiVector(CpuMidiVectorData),
     CpuOsc(CpuOscData),
     /// A variable-length vector of OSC messages.
     CpuOscVector(CpuOscVectorData),

@@ -243,6 +243,8 @@ fn spec_label(spec: DataSpec) -> &'static str {
         DataSpec::Cpu(CpuDataSpec::F32(_)) => "f32",
         DataSpec::Cpu(CpuDataSpec::Osc(_)) => "OSC",
         DataSpec::Cpu(CpuDataSpec::OscVector(_)) => "Vector<OSC>",
+        DataSpec::Cpu(CpuDataSpec::Midi(_)) => "MIDI",
+        DataSpec::Cpu(CpuDataSpec::MidiVector(_)) => "Vector<MIDI>",
         DataSpec::Cpu(CpuDataSpec::String(_)) => "String",
         DataSpec::Cpu(CpuDataSpec::Vector(_)) => "Vector",
         DataSpec::Gpu(GpuDataSpec::F32(_)) => "GPU f32",

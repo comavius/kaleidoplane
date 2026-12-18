@@ -2,6 +2,7 @@ use kaleido_core::{
     data::{
         Data,
         cpu_f32::CpuF32Data,
+        cpu_midi::{CpuMidiData, CpuMidiVectorData},
         cpu_osc::{CpuOscData, CpuOscVectorData, OscArgument},
         cpu_string::CpuStringData,
         gpu_buffer::GpuBufferData,
@@ -18,7 +19,7 @@ use wasmtime::{Result, bail, component::Resource, ensure, format_err};
 
 use crate::{
     MAX_HOST_BYTES, State,
-    data_api::{Host, OscArgument as Argument, OscMessage, TextureShape, Value},
+    data_api::{Host, MidiMessage, OscArgument as Argument, OscMessage, TextureShape, Value},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -125,6 +126,10 @@ impl Host for State {
         Ok(match value {
             Data::CpuF32(value) => Value::Float(value.0),
             Data::CpuString(value) => Value::Text(value.0),
+            Data::CpuMidi(message) => Value::Midi(encode_midi(message)),
+            Data::CpuMidiVector(value) => {
+                Value::MidiVector(value.messages.into_iter().map(encode_midi).collect())
+            }
             Data::CpuOsc(message) => Value::Osc(encode_osc(message)),
             Data::CpuOscVector(value) => {
                 Value::OscVector(value.messages.into_iter().map(encode_osc).collect())
@@ -175,6 +180,10 @@ impl Host for State {
         let value = match contents {
             Value::Float(value) => Data::CpuF32(CpuF32Data(value)),
             Value::Text(value) => Data::CpuString(CpuStringData(value)),
+            Value::Midi(message) => Data::CpuMidi(decode_midi(message)),
+            Value::MidiVector(value) => Data::CpuMidiVector(CpuMidiVectorData {
+                messages: value.into_iter().map(decode_midi).collect(),
+            }),
             Value::Osc(value) => Data::CpuOsc(decode_osc(value)?),
             Value::OscVector(value) => Data::CpuOscVector(CpuOscVectorData {
                 messages: value.into_iter().map(decode_osc).collect::<Result<_>>()?,
@@ -325,6 +334,8 @@ impl Host for State {
 fn matches_spec(data: &Data, spec: DataSpec) -> bool {
     match (data, spec) {
         (Data::CpuF32(_), DataSpec::Cpu(CpuDataSpec::F32(_)))
+        | (Data::CpuMidi(_), DataSpec::Cpu(CpuDataSpec::Midi(_)))
+        | (Data::CpuMidiVector(_), DataSpec::Cpu(CpuDataSpec::MidiVector(_)))
         | (Data::CpuOsc(_), DataSpec::Cpu(CpuDataSpec::Osc(_)))
         | (Data::CpuOscVector(_), DataSpec::Cpu(CpuDataSpec::OscVector(_)))
         | (Data::GpuF32(_), DataSpec::Gpu(GpuDataSpec::F32(_))) => true,
@@ -352,6 +363,15 @@ fn matches_spec(data: &Data, spec: DataSpec) -> bool {
 fn footprint(data: &Data, depth: usize) -> Result<usize> {
     ensure!(depth <= MAX_DEPTH, "data is nested too deeply");
     let payload = match data {
+        Data::CpuMidi(message) => message.bytes.len(),
+        Data::CpuMidiVector(vector) => {
+            let messages = vector.messages.as_slice();
+            messages
+                .iter()
+                .fold(size_of_val(messages), |size, message| {
+                    size.saturating_add(message.bytes.len())
+                })
+        }
         Data::CpuString(text) => text.0.len(),
         Data::Vector(vector) => vector.elements.iter().try_fold(0usize, |size, element| {
             Ok::<_, wasmtime::Error>(size.saturating_add(footprint(element, depth + 1)?))
@@ -385,6 +405,20 @@ fn osc_footprint(message: &CpuOscData) -> Result<usize> {
     Ok(size_of::<CpuOscData>()
         .saturating_add(message.address.len())
         .saturating_add(arguments(&message.arguments, 0)?))
+}
+
+fn encode_midi(message: CpuMidiData) -> MidiMessage {
+    MidiMessage {
+        timestamp_micros: message.timestamp_micros,
+        bytes: message.bytes,
+    }
+}
+
+fn decode_midi(message: MidiMessage) -> CpuMidiData {
+    CpuMidiData {
+        timestamp_micros: message.timestamp_micros,
+        bytes: message.bytes,
+    }
 }
 
 fn encode_osc(message: CpuOscData) -> OscMessage {

@@ -1,6 +1,7 @@
 //! Types of values passed between nodes.
 
 pub mod cpu_f32;
+pub mod cpu_midi;
 pub mod cpu_osc;
 pub mod cpu_string;
 pub mod gpu_buffer;
@@ -11,6 +12,7 @@ pub mod vector;
 
 use self::{
     cpu_f32::CpuF32DataType,
+    cpu_midi::{CpuMidiDataType, CpuMidiVectorDataType},
     cpu_osc::{CpuOscDataType, CpuOscVectorDataType},
     cpu_string::CpuStringDataType,
     gpu_buffer::GpuBufferDataType,
@@ -31,6 +33,8 @@ pub enum DataType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CpuDataType {
     F32(CpuF32DataType),
+    Midi(CpuMidiDataType),
+    MidiVector(CpuMidiVectorDataType),
     Osc(CpuOscDataType),
     OscVector(CpuOscVectorDataType),
     String(CpuStringDataType),

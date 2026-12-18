@@ -153,6 +153,10 @@ fn inspect_values(
 fn summarize(value: &Data) -> OutputValue {
     match value {
         Data::CpuF32(value) => OutputValue::Text(format!("{:.4}", value.0)),
+        Data::CpuMidi(message) => OutputValue::Text(summarize_midi(&message.bytes)),
+        Data::CpuMidiVector(value) => {
+            summarize_vector(&value.messages, |message| summarize_midi(&message.bytes))
+        }
         Data::CpuOsc(message) => OutputValue::Text(format!(
             "{} ({} args)",
             message.address,
@@ -164,6 +168,7 @@ fn summarize(value: &Data) -> OutputValue {
         Data::CpuString(value) => OutputValue::Text(value.0.clone()),
         Data::Vector(value) => summarize_vector(&value.elements, |element| match element {
             Data::CpuF32(value) => format!("{:.4}", value.0),
+            Data::CpuMidi(message) => summarize_midi(&message.bytes),
             Data::CpuOsc(message) => message.address.clone(),
             Data::CpuString(value) => format!("{:?}", value.0),
             _ => "…".to_owned(),
@@ -181,6 +186,14 @@ fn summarize(value: &Data) -> OutputValue {
             value.width, value.height, value.depth
         )),
     }
+}
+
+fn summarize_midi(bytes: &[u8]) -> String {
+    let mut text = format!("{:02X?}", &bytes[..bytes.len().min(16)]);
+    if bytes.len() > 16 {
+        text.push('…');
+    }
+    text
 }
 
 fn summarize_vector<T>(elements: &[T], summarize_element: impl FnMut(&T) -> String) -> OutputValue {

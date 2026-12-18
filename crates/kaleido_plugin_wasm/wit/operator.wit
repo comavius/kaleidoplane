@@ -1,4 +1,4 @@
-package kaleido:plugin@0.3.0;
+package kaleido:plugin@0.4.0;
 
 interface data {
     use wasi:webgpu/webgpu@0.3.0-rc.2.{gpu-texture, gpu-buffer};
@@ -18,6 +18,12 @@ interface data {
         arguments: list<osc-argument>,
     }
 
+    record midi-message {
+        // Microseconds from a reference point fixed for the input connection.
+        timestamp-micros: u64,
+        bytes: list<u8>,
+    }
+
     record buffer-shape {
         elements: u64,
         element-size: u64,
@@ -35,6 +41,8 @@ interface data {
         text(string),
         osc(osc-message),
         osc-vector(list<osc-message>),
+        midi(midi-message),
+        midi-vector(list<midi-message>),
         vector(list<handle>),
         gpu-float(handle),
         gpu-buffer(tuple<handle, buffer-shape>),
