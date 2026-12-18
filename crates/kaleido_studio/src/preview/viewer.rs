@@ -113,7 +113,10 @@ impl shader::Pipeline for Pipeline {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fragment"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("output_is_srgb", if format.is_srgb() { 1.0 } else { 0.0 })],
+                    ..Default::default()
+                },
                 targets: &[Some(format.into())],
             }),
             multiview: None,
