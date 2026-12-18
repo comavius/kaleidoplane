@@ -8,13 +8,13 @@ mod window_renderer;
 mod worker;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use iced::widget::{button, center, column, container, row, shader, stack, text};
-use iced::{Element, Fill, Point, Task, Theme, Vector};
+use iced::widget::{button, center, column, container, responsive, row, shader, stack, text};
+use iced::{Color, Element, Fill, Point, Subscription, Task, Theme, Vector, window};
 use iced_nodegraph::{FocusOptions, FocusTarget, focus};
 use kaleido_core::{
     graph::OutputPort,
@@ -33,6 +33,8 @@ type Shared = Arc<Mutex<Snapshot>>;
 struct Snapshot {
     scene: Option<Scene>,
     values: HashMap<OutputPort, OutputValue>,
+    displayable: HashSet<OutputPort>,
+    preview_windows: HashMap<OutputPort, window::Id>,
     node_errors: Vec<String>,
     error: Option<String>,
 }
@@ -42,31 +44,55 @@ struct State {
     open: RenderSessionFactory,
     frame_interval: Duration,
     positions: HashMap<NodeKey, Point>,
+    main_window: window::Id,
     fitted: bool,
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     Frame,
+    OpenPreview(OutputPort),
+    Close(window::Id),
     Fit,
     Move(Vector, Vec<NodeKey>),
 }
 
 pub(super) fn run(open: RenderSessionFactory, frame_interval: Duration) -> iced::Result {
-    iced::application(
-        move || State {
-            shared: Shared::default(),
-            open: open.clone(),
-            frame_interval,
-            positions: HashMap::new(),
-            fitted: false,
+    iced::daemon(
+        move || {
+            let (main_window, task) = window::open(window::Settings {
+                size: (1380.0, 760.0).into(),
+                exit_on_close_request: false,
+                ..Default::default()
+            });
+            (
+                State {
+                    shared: Shared::default(),
+                    open: open.clone(),
+                    frame_interval,
+                    positions: HashMap::new(),
+                    main_window,
+                    fitted: false,
+                },
+                task.discard(),
+            )
         },
         update,
         view,
     )
-    .title("Kaleido Studio")
-    .window_size((1380.0, 760.0))
-    .subscription(|_| iced::window::frames().map(|_| Message::Frame))
+    .title(|state: &State, id| {
+        if id == state.main_window {
+            "Kaleido Studio".to_owned()
+        } else {
+            "Kaleido Texture Preview".to_owned()
+        }
+    })
+    .subscription(|_| {
+        Subscription::batch([
+            window::frames().map(|_| Message::Frame),
+            window::close_requests().map(Message::Close),
+        ])
+    })
     .run()
 }
 
@@ -79,6 +105,34 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
                 return fit_graph();
             }
             Task::none()
+        }
+        Message::OpenPreview(port) => {
+            let mut snapshot = state.shared.lock().expect("graph snapshot");
+            if let Some(&id) = snapshot.preview_windows.get(&port) {
+                return window::gain_focus(id);
+            }
+            if !snapshot.displayable.contains(&port) {
+                return Task::none();
+            }
+            let (id, task) = window::open(window::Settings {
+                size: (640.0, 480.0).into(),
+                exit_on_close_request: false,
+                ..Default::default()
+            });
+            snapshot.preview_windows.insert(port, id);
+            task.discard()
+        }
+        Message::Close(id) => {
+            if id == state.main_window {
+                return iced::exit();
+            }
+            state
+                .shared
+                .lock()
+                .expect("graph snapshot")
+                .preview_windows
+                .retain(|_, window| *window != id);
+            window::close(id)
         }
         Message::Move(delta, nodes) => {
             if let Some(scene) = &state.shared.lock().expect("graph snapshot").scene {
@@ -104,10 +158,48 @@ fn fit_graph() -> Task<Message> {
     )
 }
 
-fn view(state: &State) -> Element<'_, Message, Theme, WindowRenderer> {
+fn view(state: &State, id: window::Id) -> Element<'_, Message, Theme, WindowRenderer> {
     let snapshot = state.shared.lock().expect("graph snapshot");
+    // A visible window keeps receiving frames even when Studio is hidden.
+    let driver = shader::Shader::new(Viewer::driver(
+        state.shared.clone(),
+        state.open.clone(),
+        state.frame_interval,
+    ))
+    .width(1)
+    .height(1);
+    if id != state.main_window {
+        let source = snapshot
+            .preview_windows
+            .iter()
+            .find_map(|(&port, &window)| (window == id).then_some(port));
+        let video: Element<'_, _, _, _> =
+            match source.and_then(|port| Some((port, snapshot.values.get(&port)?))) {
+                Some((port, OutputValue::Texture { width, height })) => {
+                    let shared = state.shared.clone();
+                    let (width, height) = (*width as f32, *height as f32);
+                    responsive(move |size| {
+                        let scale = (size.width / width).min(size.height / height);
+                        center(
+                            shader::Shader::new(Viewer::data(shared.clone(), port))
+                                .width(width * scale)
+                                .height(height * scale),
+                        )
+                        .into()
+                    })
+                    .into()
+                }
+                _ => iced::widget::Space::new().into(),
+            };
+        return container(stack![video, driver])
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::Style::default().background(Color::BLACK))
+            .into();
+    }
+
     let body = match &snapshot.scene {
-        Some(scene) => graph::view(state, scene, &snapshot.values),
+        Some(scene) => graph::view(state, scene, &snapshot.values, &snapshot.displayable),
         None => {
             let status = snapshot
                 .error
@@ -116,14 +208,6 @@ fn view(state: &State) -> Element<'_, Message, Theme, WindowRenderer> {
             center(text(status)).into()
         }
     };
-    // Keep receiving frames when all texture nodes are outside the graph viewport.
-    let driver = shader::Shader::new(Viewer::driver(
-        state.shared.clone(),
-        state.open.clone(),
-        state.frame_interval,
-    ))
-    .width(1)
-    .height(1);
     let tools = row![
         text("Kaleido Studio").size(20),
         iced::widget::Space::new().width(Fill),

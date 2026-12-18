@@ -1,6 +1,6 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use iced::widget::{column, container, row, shader, text, tooltip};
+use iced::widget::{button, column, container, row, shader, text, tooltip};
 use iced::{Element, Fill, Point, Theme};
 use iced_nodegraph::{
     Ids, NodeGraph, NodeStyle, PinDirection, PinRef, PinSide, edge, node, node_pin,
@@ -68,6 +68,7 @@ pub(super) fn view(
     state: &State,
     scene: &Scene,
     values: &HashMap<OutputPort, Value>,
+    displayable: &HashSet<OutputPort>,
 ) -> GraphElement<'static> {
     let mut graph = NodeGraph::<GraphIds, _, _, _>::new()
         .id(GRAPH_ID)
@@ -154,6 +155,7 @@ pub(super) fn view(
                 spec,
                 values.get(&port),
                 operator.issue.is_some(),
+                displayable.contains(&port),
             );
             graph =
                 graph.push_node(node(data_key, position(data_key), body).style(NodeStyle::output));
@@ -186,6 +188,7 @@ fn data_body(
     spec: DataSpec,
     value: Option<&Value>,
     unavailable: bool,
+    displayable: bool,
 ) -> GraphElement<'static> {
     let content: GraphElement<'static> = match value {
         Some(Value::Text(value)) => text(value.clone()).size(18).into(),
@@ -205,7 +208,7 @@ fn data_body(
         None => text("Waiting for output").size(12).into(),
     };
 
-    column![
+    let mut body = column![
         row![
             pin(
                 PinSide::Left,
@@ -222,11 +225,11 @@ fn data_body(
             .align_right(Fill),
         ],
         content,
-    ]
-    .padding(10)
-    .spacing(6)
-    .width(146)
-    .into()
+    ];
+    if displayable {
+        body = body.push(button(text("Open window").size(12)).on_press(Message::OpenPreview(port)));
+    }
+    body.padding(10).spacing(6).width(146).into()
 }
 
 fn pin(side: PinSide, pin: Pin, direction: PinDirection, label: String) -> GraphElement<'static> {
@@ -280,7 +283,7 @@ fn positions(operators: &[OperatorDescription], edges: &[Edge]) -> HashMap<NodeK
     let mut rows = HashMap::<usize, usize>::new();
     let mut place = |column: usize| {
         let row = rows.entry(column).or_default();
-        let point = Point::new(column as f32 * 190.0, *row as f32 * 158.0);
+        let point = Point::new(column as f32 * 190.0, *row as f32 * 184.0);
         *row += 1;
         point
     };

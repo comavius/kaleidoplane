@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Mutex, mpsc},
     thread::{self, JoinHandle},
 };
@@ -16,22 +16,34 @@ use super::{
     vulkan::AdapterId,
 };
 
-type TextureReleases = HashMap<OutputPort, SyncToken>;
+#[derive(Default)]
+pub(super) struct Acknowledgement {
+    pub releases: HashMap<OutputPort, SyncToken>,
+    pub open_previews: HashSet<OutputPort>,
+}
 
 pub(super) struct PreviewFrame {
     pub graph: Option<GraphDescription>,
     pub errors: Vec<String>,
     pub values: HashMap<OutputPort, OutputValue>,
     pub textures: HashMap<OutputPort, PublishedTexture>,
+    pub displayable: HashSet<OutputPort>,
 }
 
-pub(super) struct PublishedTexture {
-    pub image: Option<SharedImage>,
-    pub ready: SyncToken,
+pub(super) enum PublishedTexture {
+    Shared {
+        image: Option<SharedImage>,
+        ready: SyncToken,
+    },
+    Rgba8 {
+        size: [u32; 2],
+        bytes_per_row: u32,
+        pixels: Vec<u8>,
+    },
 }
 
 pub(super) struct Worker {
-    released: Option<mpsc::Sender<TextureReleases>>,
+    released: Option<mpsc::Sender<Acknowledgement>>,
     frames: Mutex<mpsc::Receiver<Result<PreviewFrame, String>>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -65,7 +77,7 @@ impl Worker {
         }
     }
 
-    pub(super) fn release(&self, released: TextureReleases) -> Result<(), String> {
+    pub(super) fn release(&self, released: Acknowledgement) -> Result<(), String> {
         self.released
             .as_ref()
             .expect("preview worker running")
@@ -87,12 +99,12 @@ fn run(
     adapter: Option<AdapterId>,
     open: RenderSessionFactory,
     published: &mpsc::Sender<Result<PreviewFrame, String>>,
-    acknowledgements: mpsc::Receiver<TextureReleases>,
+    acknowledgements: mpsc::Receiver<Acknowledgement>,
 ) -> RenderResult<()> {
     let (device, queue) = futures::executor::block_on(producer::open_device(adapter))?;
     let mut session = open(device.clone(), queue.clone())?;
     let mut writers: HashMap<OutputPort, ([u32; 2], PreviewWriter)> = HashMap::new();
-    let mut released = TextureReleases::new();
+    let mut acknowledged = Acknowledgement::default();
     loop {
         let frame = session.next_frame()?;
         let mut preview = PreviewFrame {
@@ -100,13 +112,24 @@ fn run(
             errors: frame.errors,
             values: frame.values,
             textures: HashMap::new(),
+            displayable: HashSet::new(),
         };
 
         for output in frame.textures {
             let port = output.port;
             let texture = output.texture;
             let size = [texture.width(), texture.height()];
-            if adapter.is_none() || !can_share(&texture) {
+            let displayable = can_share(&texture);
+            if displayable {
+                preview.displayable.insert(port);
+            }
+            if adapter.is_none() && displayable && acknowledged.open_previews.contains(&port) {
+                preview
+                    .textures
+                    .insert(port, read_pixels(&device, &queue, &texture)?);
+                continue;
+            }
+            if adapter.is_none() || !displayable {
                 if let Some(OutputValue::Texture { width, height }) = preview.values.get(&port) {
                     let text = format!("{width} × {height}\nPreview unavailable");
                     preview.values.insert(port, OutputValue::Text(text));
@@ -115,7 +138,7 @@ fn run(
             }
 
             let mut image = None;
-            let mut release = released.remove(&port);
+            let mut release = acknowledged.releases.remove(&port);
             if writers
                 .get(&port)
                 .is_none_or(|(previous, _)| *previous != size)
@@ -131,7 +154,7 @@ fn run(
             let ready = unsafe { writer.publish(&texture, release) }?;
             preview
                 .textures
-                .insert(port, PublishedTexture { image, ready });
+                .insert(port, PublishedTexture::Shared { image, ready });
         }
         writers.retain(|port, _| preview.textures.contains_key(port));
 
@@ -139,11 +162,58 @@ fn run(
             break;
         }
         match acknowledgements.recv() {
-            Ok(fences) => released = fences,
+            Ok(frame) => acknowledged = frame,
             Err(_) => break,
         }
     }
     Ok(())
+}
+
+fn read_pixels(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> RenderResult<PublishedTexture> {
+    let size = texture.size();
+    let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let bytes_per_row = (size.width * 4).div_ceil(alignment) * alignment;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Kaleido pop-out preview readback"),
+        size: u64::from(bytes_per_row) * u64::from(size.height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: None,
+            },
+        },
+        size,
+    );
+    let submission = queue.submit([encoder.finish()]);
+    let (send, receive) = mpsc::channel();
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = send.send(result);
+    });
+    device.poll(wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: None,
+    })?;
+    receive.recv()??;
+    let pixels = slice.get_mapped_range()?.to_vec();
+    buffer.unmap();
+    Ok(PublishedTexture::Rgba8 {
+        size: [size.width, size.height],
+        bytes_per_row,
+        pixels,
+    })
 }
 
 fn can_share(texture: &wgpu::Texture) -> bool {

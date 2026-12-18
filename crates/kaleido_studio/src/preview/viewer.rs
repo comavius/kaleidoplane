@@ -11,7 +11,7 @@ use super::{
     graph::Scene,
     linux::{self, SharedImage, SyncToken},
     vulkan::{self, Adapter, Error, Image},
-    worker::{PreviewFrame, Worker},
+    worker::{Acknowledgement, PreviewFrame, PublishedTexture, Worker},
 };
 
 #[derive(Clone)]
@@ -89,7 +89,7 @@ pub(super) struct Pipeline {
     render_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     worker: Option<Worker>,
-    previews: HashMap<OutputPort, ImportedTexture>,
+    previews: HashMap<OutputPort, PreviewTexture>,
     next_frame: Instant,
     // The raw imported image must be dropped before its Vulkan device.
     device: wgpu::Device,
@@ -178,7 +178,7 @@ impl shader::Primitive for Viewer {
                 }
             }
         }
-        match pipeline.update(device, queue) {
+        match pipeline.update(device, queue, &self.shared) {
             Ok(Some(frame)) => {
                 pipeline.next_frame = redraw_at + *frame_interval;
                 let mut shared = self.shared.lock().expect("graph snapshot");
@@ -187,6 +187,7 @@ impl shader::Primitive for Viewer {
                 }
                 shared.node_errors.extend(frame.errors);
                 shared.values = frame.values;
+                shared.displayable = frame.displayable;
             }
             Ok(None) => {}
             Err(error) => {
@@ -212,6 +213,7 @@ impl Pipeline {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        shared: &Shared,
     ) -> Result<Option<PreviewFrame>, String> {
         let worker = self.worker.as_ref().expect("preview worker running");
         let Some(mut frame) = worker.next()? else {
@@ -221,29 +223,104 @@ impl Pipeline {
             .retain(|port, _| frame.textures.contains_key(port));
         let mut released = HashMap::new();
         for (port, texture) in frame.textures.drain() {
-            if let Some(image) = texture.image {
-                let imported = ImportedTexture::import(device, queue, &self.layout, image)
-                    .map_err(|error| error.to_string())?;
-                self.previews.insert(port, imported);
+            match texture {
+                PublishedTexture::Shared { image, ready } => {
+                    if let Some(image) = image {
+                        let imported = PreviewTexture::import(device, queue, &self.layout, image)
+                            .map_err(|error| error.to_string())?;
+                        self.previews.insert(port, imported);
+                    }
+                    let preview = self.previews.get(&port).ok_or("missing preview image")?;
+                    let release = preview
+                        .copy(device, queue, ready)
+                        .map_err(|error| error.to_string())?;
+                    released.insert(port, release);
+                }
+                PublishedTexture::Rgba8 {
+                    size: [width, height],
+                    bytes_per_row,
+                    pixels,
+                } => {
+                    let size = wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    };
+                    let preview = self
+                        .previews
+                        .entry(port)
+                        .or_insert_with(|| PreviewTexture::new(device, &self.layout, size, None));
+                    if preview.texture.size() != size {
+                        *preview = PreviewTexture::new(device, &self.layout, size, None);
+                    }
+                    queue.write_texture(
+                        preview.texture.as_image_copy(),
+                        &pixels,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(bytes_per_row),
+                            rows_per_image: None,
+                        },
+                        size,
+                    );
+                }
             }
-            let preview = self.previews.get(&port).ok_or("missing preview image")?;
-            let release = preview
-                .copy(device, queue, texture.ready)
-                .map_err(|error| error.to_string())?;
-            released.insert(port, release);
         }
-        worker.release(released)?;
+        worker.release(Acknowledgement {
+            releases: released,
+            open_previews: shared
+                .lock()
+                .expect("graph snapshot")
+                .preview_windows
+                .keys()
+                .copied()
+                .collect(),
+        })?;
         Ok(Some(frame))
     }
 }
 
-struct ImportedTexture {
-    image: Arc<Image>,
+struct PreviewTexture {
+    image: Option<Arc<Image>>,
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
 }
 
-impl ImportedTexture {
+impl PreviewTexture {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        size: wgpu::Extent3d,
+        image: Option<Arc<Image>>,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Kaleido preview display texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Kaleido preview bindings"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Self {
+            bind_group,
+            image,
+            texture,
+        }
+    }
+
     fn import(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -256,23 +333,17 @@ impl ImportedTexture {
             let hal = unsafe { device.as_hal::<Vulkan>() }.ok_or(Error::WrongAdapter)?;
             linux::import_image(&native(&hal), shared)?
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Kaleido preview display texture"),
-            size: wgpu::Extent3d {
+        let preview = Self::new(
+            device,
+            layout,
+            wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
+            Some(image),
+        );
+        let view = preview.texture.create_view(&Default::default());
         // Initialize wgpu's texture tracking before a raw copy first writes the pixels.
         let mut initialize = device.create_command_encoder(&Default::default());
         initialize.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -288,19 +359,7 @@ impl ImportedTexture {
             ..Default::default()
         });
         queue.submit([initialize.finish()]);
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Kaleido preview bindings"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
-        Ok(Self {
-            bind_group,
-            image,
-            texture,
-        })
+        Ok(preview)
     }
 
     fn copy(
@@ -309,7 +368,10 @@ impl ImportedTexture {
         queue: &wgpu::Queue,
         ready: SyncToken,
     ) -> Result<SyncToken, Error> {
-        let image = &self.image;
+        let image = self
+            .image
+            .as_ref()
+            .ok_or(Error::Unsupported("missing shared preview image"))?;
         let texture = &self.texture;
         let mut prepare = device.create_command_encoder(&Default::default());
         prepare.transition_resources(
