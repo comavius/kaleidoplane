@@ -11,7 +11,7 @@
 
       perSystem = { pkgs, ... }: {
         devShells.default = pkgs.mkShell {
-          packages = [ pkgs.cargo pkgs.rustc ];
+          packages = [ pkgs.cargo pkgs.rustc pkgs.lld ];
           shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
             # Iced and wgpu load these libraries at runtime.
             export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath (with pkgs; [

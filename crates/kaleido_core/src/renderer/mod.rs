@@ -24,14 +24,22 @@ pub trait RenderSession {
 }
 
 /// Display metadata for an operator, independent of its implementation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OperatorDescription {
     pub id: NodeId,
     pub name: String,
     pub ports: PortSpecs,
+    pub issue: Option<OperatorIssue>,
 }
 
-#[derive(Debug)]
+/// Why a node in the graph view stopped producing output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorIssue {
+    Failed(String),
+    Blocked,
+}
+
+#[derive(Debug, Clone)]
 pub struct GraphDescription {
     pub operators: Vec<OperatorDescription>,
     pub edges: Vec<Edge>,

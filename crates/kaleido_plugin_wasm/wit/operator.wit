@@ -1,0 +1,57 @@
+package kaleido:plugin@0.3.0;
+
+interface data {
+    use wasi:webgpu/webgpu@0.3.0-rc.2.{gpu-texture, gpu-buffer};
+
+    type handle = u32;
+
+    // OSC arrays are represented as balanced array-start/array-end markers.
+    variant osc-argument {
+        int(s32), float(f32), %string(string), blob(list<u8>),
+        long(s64), timetag(tuple<u32, u32>), double(f64), symbol(string), %char(char),
+        rgba(tuple<u8, u8, u8, u8>), midi(tuple<u8, u8, u8, u8>),
+        %bool(bool), nil, infinitum, array-start, array-end,
+    }
+
+    record osc-message {
+        address: string,
+        arguments: list<osc-argument>,
+    }
+
+    record buffer-shape {
+        elements: u64,
+        element-size: u64,
+    }
+
+    record texture-shape {
+        width: u32,
+        height: u32,
+        depth: u32,
+        element-size: u32,
+    }
+
+    variant value {
+        float(f32),
+        text(string),
+        osc(osc-message),
+        osc-vector(list<osc-message>),
+        vector(list<handle>),
+        gpu-float(handle),
+        gpu-buffer(tuple<handle, buffer-shape>),
+        gpu-texture(tuple<handle, texture-shape>),
+    }
+
+    input: func(index: u32) -> option<handle>;
+    read: func(source: handle) -> value;
+    write: func(contents: value) -> handle;
+    output: func(index: u32, source: handle);
+    texture: func(source: handle) -> gpu-texture;
+    buffer: func(source: handle) -> gpu-buffer;
+    output-texture: func(index: u32, texture: borrow<gpu-texture>);
+    output-buffer: func(index: u32, buffer: borrow<gpu-buffer>);
+}
+
+world operator {
+    import data;
+    export evaluate: async func() -> result<_, string>;
+}

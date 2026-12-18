@@ -1,0 +1,18 @@
+[package]
+name = "kaleido_operator_wasm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+kaleido_core = { path = "../kaleido_core" }
+thiserror = "2"
+wasmtime = { version = "51", default-features = false, features = ["std", "cache", "cranelift", "component-model-async", "runtime"] }
+wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+wasi-webgpu-wasmtime = "0.7.0"
+wgpu = "30"
+
+[dev-dependencies]
+wit-component = "0.263"
+wasi-preview1-component-adapter-provider = "51"
+kaleido_renderer = { path = "../kaleido_renderer" }

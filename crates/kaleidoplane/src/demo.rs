@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use kaleido_core::{
     data::Data,
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{Operator, PortSpecs},
+    operator::{EvaluationResult, Operator, PortSpecs},
     renderer::{RenderResult, RenderSession, RendererFrame},
 };
 use kaleido_renderer::{
@@ -51,9 +51,9 @@ impl Operator for AnimatedF32 {
         ConstantF32(0.0).port_specs()
     }
 
-    fn evaluate(&self, encoder: &mut wgpu::CommandEncoder, inputs: Vec<Option<Data>>) -> Vec<Data> {
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
         let intensity = *self.0.lock().expect("animated f32 intensity");
-        ConstantF32(intensity).evaluate(encoder, inputs)
+        ConstantF32(intensity).evaluate(device, inputs)
     }
 }
 
