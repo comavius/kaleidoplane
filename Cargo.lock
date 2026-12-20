@@ -3520,9 +3520,9 @@ dependencies = [
  "futures",
  "kaleido_core",
  "kaleido_renderer",
+ "kaleido_wasi_webgpu",
  "thiserror 2.0.21",
  "wasi-preview1-component-adapter-provider",
- "wasi-webgpu-wasmtime",
  "wasmtime",
  "wasmtime-wasi",
  "wgpu 30.0.2",
@@ -3574,6 +3574,18 @@ dependencies = [
  "kaleido_core",
  "thiserror 2.0.21",
  "wgpu 30.0.2",
+]
+
+[[package]]
+name = "kaleido_wasi_webgpu"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "naga 30.0.2",
+ "wasi-gfx-runtime-shared",
+ "wasmtime",
+ "wgpu 30.0.2",
+ "wgpu-naga-bridge",
 ]
 
 [[package]]
@@ -5889,21 +5901,6 @@ name = "wasi-preview1-component-adapter-provider"
 version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a9727307af907eb1102f5ffe7390a59f9491f67a01750fdba0f52408df14308"
-
-[[package]]
-name = "wasi-webgpu-wasmtime"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ea38f562e380f47352ea999292ba35c7a2b003fd4811c63ec1201a72b13750e"
-dependencies = [
- "async-broadcast",
- "futures",
- "log",
- "wasi-gfx-runtime-shared",
- "wasmtime",
- "wgpu-core 30.0.2",
- "wgpu-types 30.0.2",
-]
 
 [[package]]
 name = "wasm-bindgen"

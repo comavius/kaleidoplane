@@ -13,9 +13,8 @@ use kaleido_core::{
     data::Data,
     operator::{EvaluationResult, Operator, PortSpecs},
 };
-use wasi_webgpu_wasmtime::{
-    Frame, MpscPollNotifier, PollDevicesConfig, WasiWebGpuCtx, WasiWebGpuCtxView,
-    WasiWebGpuOptions, reexports::wgpu_core::global::Global,
+use kaleido_wasi_webgpu::{
+    Context as WebGpuContext, ContextView as WebGpuContextView, DeviceMonitor, Frame,
 };
 use wasmtime::{
     Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline,
@@ -31,7 +30,7 @@ mod bindings {
         imports: { default: trappable },
         require_store_data_send: true,
         with: {
-            "wasi:webgpu/webgpu": wasi_webgpu_wasmtime::wasi::webgpu::webgpu,
+            "wasi:webgpu/webgpu": kaleido_wasi_webgpu::webgpu,
         },
     });
 }
@@ -42,10 +41,9 @@ const MAX_OBJECTS: usize = 4096;
 const MAX_HOST_BYTES: usize = 64 * 1024 * 1024;
 
 struct State {
-    gpu: Arc<Global>,
+    device: wgpu::Device,
+    monitor: Arc<DeviceMonitor>,
     frame: Frame,
-    poll: MpscPollNotifier,
-    gpu_options: WasiWebGpuOptions,
     table: ResourceTable,
     wasi: WasiCtx,
     limits: StoreLimits,
@@ -56,14 +54,13 @@ struct State {
     host_bytes: usize,
 }
 
-impl WasiWebGpuCtxView for State {
-    fn webgpu_ctx(&mut self) -> WasiWebGpuCtx<'_> {
-        WasiWebGpuCtx {
-            instance: &self.gpu,
-            poll_notifier: &self.poll,
+impl WebGpuContextView for State {
+    fn webgpu_context(&mut self) -> WebGpuContext<'_> {
+        WebGpuContext {
+            device: &self.device,
+            monitor: &self.monitor,
+            frame: &mut self.frame,
             table: &mut self.table,
-            options: &self.gpu_options,
-            frame: Some(&mut self.frame),
         }
     }
 }
@@ -106,7 +103,8 @@ pub struct WasmOperator {
     name: String,
     ports: PortSpecs,
     device: wgpu::Device,
-    queue: wgpu::Queue,
+    device_address: usize,
+    monitor: Arc<DeviceMonitor>,
     timeout: Duration,
     plugin: WasmPlugin,
     reusable: Option<Mutex<Option<Runtime>>>,
@@ -145,7 +143,7 @@ impl WasmPlugin {
         let engine = Engine::new(&config)?;
         let component = Component::new(&engine, component)?;
         let mut linker = Linker::<State>::new(&engine);
-        wasi_webgpu_wasmtime::add_to_linker(&mut linker)?;
+        kaleido_wasi_webgpu::add_to_linker(&mut linker)?;
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         data_api::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
         Ok(Self {
@@ -157,59 +155,55 @@ impl WasmPlugin {
     pub fn attach(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         name: impl Into<String>,
         ports: PortSpecs,
         timeout: Duration,
     ) -> Result<WasmOperator, Error> {
-        validate_renderer(device, queue, timeout)?;
-        Ok(self.operator(device, queue, name, ports, timeout))
+        validate_timeout(timeout)?;
+        self.operator(device, name, ports, timeout)
     }
 
     fn operator(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         name: impl Into<String>,
         ports: PortSpecs,
         timeout: Duration,
-    ) -> WasmOperator {
-        WasmOperator {
+    ) -> Result<WasmOperator, Error> {
+        let device_address = native_device_address(device).ok_or(Error::DeviceMismatch)?;
+        Ok(WasmOperator {
             name: name.into(),
             ports,
             device: device.clone(),
-            queue: queue.clone(),
+            device_address,
+            monitor: DeviceMonitor::shared(device, device_address),
             timeout,
             plugin: self.clone(),
             reusable: None,
-        }
+        })
     }
 }
 
-fn validate_renderer(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    timeout: Duration,
-) -> Result<(), Error> {
+fn validate_timeout(timeout: Duration) -> Result<(), Error> {
     if timeout.is_zero() || Instant::now().checked_add(timeout).is_none() {
         return Err(Error::InvalidTimeout);
     }
-    Frame::new(device, queue)?;
     Ok(())
 }
 
 impl WasmOperator {
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         name: impl Into<String>,
         ports: PortSpecs,
         component: impl AsRef<[u8]>,
         timeout: Duration,
     ) -> Result<Self, Error> {
-        validate_renderer(device, queue, timeout)?;
+        validate_timeout(timeout)?;
         let plugin = WasmPlugin::compile(component)?;
-        Ok(plugin.operator(device, queue, name, ports, timeout))
+        plugin.operator(device, name, ports, timeout)
     }
 
     /// Keeps guest state between successful evaluations. On failure the instance is discarded.
@@ -219,19 +213,12 @@ impl WasmOperator {
     }
 
     fn new_runtime(&self) -> Result<Runtime, Error> {
-        let frame = Frame::new(&self.device, &self.queue)?;
-        let gpu = frame.instance().clone();
-        let (poll, _poll_worker) = wasi_webgpu_wasmtime::spawn_poll_devices_thread(
-            gpu.clone(),
-            PollDevicesConfig::default(),
-        )?;
         let mut table = ResourceTable::new();
         table.set_max_capacity(MAX_OBJECTS);
         let state = State {
-            gpu,
-            frame,
-            poll,
-            gpu_options: WasiWebGpuOptions::default(),
+            device: self.device.clone(),
+            monitor: self.monitor.clone(),
+            frame: Frame::default(),
             table,
             wasi: WasiCtx::builder().inherit_stderr().build(),
             limits: StoreLimitsBuilder::new()
@@ -297,6 +284,9 @@ impl WasmOperator {
                 }
             })?;
 
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = futures::executor::block_on(async {
             let run = async {
                 if evaluate.is_none() {
@@ -318,10 +308,18 @@ impl WasmOperator {
         let timed_out = Instant::now() >= deadline;
         drop(cancel);
         watchdog.join().expect("Wasm watchdog panicked");
+        let errors = [validation.pop(), memory.pop(), internal.pop()];
         if timed_out {
             return Err(Error::Timeout);
         }
         result?;
+        if let Some(error) = errors
+            .into_iter()
+            .filter_map(|error| error.now_or_never().flatten())
+            .next()
+        {
+            return Err(format_err!("{error}").into());
+        }
         let state = store.data_mut();
         let outputs = state.take_outputs(&self.ports.outputs)?;
         state.objects.clear();
@@ -339,8 +337,7 @@ impl Operator for WasmOperator {
     }
 
     fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
-        // Core device IDs can repeat across instances. Check the hub as well as the ID.
-        if device.core_identity(&self.queue).is_none() {
+        if native_device_address(device) != Some(self.device_address) {
             return Err(Box::new(Error::DeviceMismatch));
         }
         let Some(reusable) = &self.reusable else {
@@ -357,4 +354,41 @@ impl Operator for WasmOperator {
         }
         Ok(result)
     }
+}
+
+fn native_device_address(device: &wgpu::Device) -> Option<usize> {
+    fn address<A: wgpu::hal::Api>(device: &wgpu::Device) -> Option<usize> {
+        // SAFETY: only use the address while the public guard is held and never
+        // dereference it later. The operator's cloned Device keeps it alive.
+        unsafe { device.as_hal::<A>() }.map(|guard| std::ptr::from_ref(&*guard).addr())
+    }
+
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd"
+    ))]
+    if let Some(address) = address::<wgpu::hal::api::Vulkan>(device) {
+        return Some(address);
+    }
+    #[cfg(target_vendor = "apple")]
+    if let Some(address) = address::<wgpu::hal::api::Metal>(device) {
+        return Some(address);
+    }
+    #[cfg(windows)]
+    if let Some(address) = address::<wgpu::hal::api::Dx12>(device) {
+        return Some(address);
+    }
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "openbsd"
+    ))]
+    if let Some(address) = address::<wgpu::hal::api::Gles>(device) {
+        return Some(address);
+    }
+    address::<wgpu::hal::api::Noop>(device)
 }
