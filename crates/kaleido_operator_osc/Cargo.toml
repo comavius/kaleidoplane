@@ -6,4 +6,4 @@ edition = "2024"
 [dependencies]
 fastosc = { version = "0.1.1", default-features = false }
 kaleido_core = { path = "../kaleido_core" }
-wgpu = "30"
+wgpu = { workspace = true, default-features = true }

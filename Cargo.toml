@@ -1,8 +1,6 @@
 [workspace]
 members = ["crates/*", "examples/bevy_wasm"]
-exclude = ["vendor/wgpu", "vendor/wasi-webgpu-wasmtime"]
 resolver = "3"
 
-[patch.crates-io]
-wgpu = { path = "vendor/wgpu" }
-wasi-webgpu-wasmtime = { path = "vendor/wasi-webgpu-wasmtime" }
+[workspace.dependencies]
+wgpu = { version = "=30.0.2", default-features = false }

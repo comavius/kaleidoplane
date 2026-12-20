@@ -14,4 +14,4 @@ bevy = { version = "=0.20.1", default-features = false, features = [
 kaleido_plugin_wasm = { path = "../../crates/kaleido_plugin_wasm" }
 wasdk = "=0.2.0"
 wasdk-wgpu = "=0.2.0"
-wgpu = { version = "30", default-features = false }
+wgpu.workspace = true

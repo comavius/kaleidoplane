@@ -14,4 +14,4 @@ iced_nodegraph = "0.5"
 iced_wgpu = { version = "0.14", default-features = false }
 kaleido_core = { path = "../kaleido_core" }
 thiserror = "2"
-wgpu_renderer = { package = "wgpu", version = "30" }
+wgpu = { workspace = true, default-features = true }
