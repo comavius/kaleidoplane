@@ -2,10 +2,8 @@
 mod demo;
 #[cfg(target_os = "linux")]
 mod wasm;
-#[cfg(all(target_os = "linux", feature = "web"))]
-mod web;
 
-const USAGE: &str = "Usage: kaleidoplane [--wasm <file.wasm> <width>x<height> [--time] [--reuse-instance] [--headless] | --web <width>x<height> [url]]";
+const USAGE: &str = "Usage: kaleidoplane [--wasm <file.wasm> <width>x<height> [--time] [--reuse-instance] [--headless]]";
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args_os().skip(1);
@@ -45,23 +43,6 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 continuous = with_time;
                 Arc::new(move |device, queue| plugin.open(device, queue))
             }
-            #[cfg(feature = "web")]
-            Some(mode) if mode == OsStr::new("--web") => {
-                let size = parse_texture_size(&args.next().ok_or(USAGE)?)?;
-                let url = args
-                    .next()
-                    .map(|url| url.into_string().map_err(|_| "URL must be UTF-8"))
-                    .transpose()?;
-                if args.next().is_some() {
-                    return Err(USAGE.into());
-                }
-                continuous = true;
-                Arc::new(move |device, queue| web::open(device, queue, size, url.as_deref()))
-            }
-            #[cfg(not(feature = "web"))]
-            Some(mode) if mode == OsStr::new("--web") => {
-                return Err("Rebuild with --features web to use the Web operator".into());
-            }
             _ => return Err(USAGE.into()),
         };
         // SAFETY: the factories use Studio's device and queue on its worker.
@@ -77,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(not(target_os = "linux"))]
     {
         if mode.is_some() {
-            return Err("Wasm and Web texture execution are available on Linux".into());
+            return Err("Wasm texture execution is available on Linux".into());
         }
         kaleido_studio::run()?;
     }
