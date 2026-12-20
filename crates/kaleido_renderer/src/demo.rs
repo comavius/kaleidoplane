@@ -1,43 +1,44 @@
 use std::sync::{Arc, Mutex};
 
-use kaleido_core::{
-    data::Data,
-    graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{EvaluationResult, Operator, PortSpecs},
-    renderer::{RenderResult, RenderSession, RendererFrame},
-};
-use kaleido_renderer::{
-    GraphSession, Renderer,
+use crate::{
+    GraphEvaluation, GraphSession, Renderer,
     operator_examples::{
         AddF32, ConstantF32, ConstantString, CopyTexture2D, GrayscaleTexture, UploadF32,
     },
 };
+use bevy_app::{App, Update};
+use bevy_ecs::prelude::*;
+use kaleido_core::{
+    data::Data,
+    graph::{Edge, Graph, InputPort, NodeId, OutputPort},
+    operator::{EvaluationResult, Operator, PortSpecs},
+};
 
-pub fn open(device: wgpu::Device, queue: wgpu::Queue) -> RenderResult<Box<dyn RenderSession>> {
+/// Creates a renderer app for the fixed demo graph on the supplied GPU device and queue.
+pub fn demo_app(device: wgpu::Device, queue: wgpu::Queue) -> App {
     let renderer = Renderer::from_device(device, queue);
     let intensity = Arc::new(Mutex::new(0.0));
     let graph = demo_graph(&renderer, intensity.clone());
-    Ok(Box::new(Demo {
-        session: GraphSession::new(renderer, graph),
+    let mut app = App::new();
+    GraphSession::new(renderer, graph).install(&mut app);
+    app.insert_resource(DemoAnimation {
         intensity,
         frame: 0,
-    }))
+    })
+    .add_systems(Update, animate.before(GraphEvaluation));
+    app
 }
 
-struct Demo {
-    session: GraphSession,
+#[derive(Resource)]
+struct DemoAnimation {
     intensity: Arc<Mutex<f32>>,
     frame: usize,
 }
 
-impl RenderSession for Demo {
-    fn next_frame(&mut self) -> RenderResult<RendererFrame> {
-        let intensities = [0.0, 0.25, 0.5];
-        *self.intensity.lock().expect("animated f32 intensity") = intensities[self.frame];
-        let frame = self.session.next_frame()?;
-        self.frame = (self.frame + 1) % intensities.len();
-        Ok(frame)
-    }
+fn animate(mut animation: ResMut<DemoAnimation>) {
+    let intensities = [0.0, 0.25, 0.5];
+    *animation.intensity.lock().expect("animated f32 intensity") = intensities[animation.frame];
+    animation.frame = (animation.frame + 1) % intensities.len();
 }
 
 struct AnimatedF32(Arc<Mutex<f32>>);

@@ -1,14 +1,20 @@
 use std::{collections::HashMap, sync::mpsc};
 
-use crate::{GraphError, Renderer};
+use bevy_app::{App, Update};
+use bevy_ecs::prelude::*;
 use kaleido_core::{
     data::Data,
     graph::{Graph, OutputPort},
-    renderer::{
-        GraphDescription, OperatorDescription, OperatorIssue, OutputValue, RenderResult,
-        RenderSession, RendererFrame, TextureFrame,
-    },
 };
+
+use crate::{
+    GraphDescription, GraphError, OperatorDescription, OperatorIssue, OutputValue, RenderFailure,
+    RenderResult, Renderer, RendererFrame, TextureFrame,
+};
+
+/// The renderer app's graph evaluation in its `Update` schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SystemSet)]
+pub struct GraphEvaluation;
 
 /// Evaluates a graph and exposes its values and GPU textures.
 pub struct GraphSession {
@@ -27,10 +33,15 @@ impl GraphSession {
             graph_changed: true,
         }
     }
-}
 
-impl RenderSession for GraphSession {
-    fn next_frame(&mut self) -> RenderResult<RendererFrame> {
+    /// Installs this session and publishes a frame resource on each renderer app update.
+    pub fn install(self, app: &mut App) {
+        app.insert_non_send(self)
+            .add_systems(Update, Self::evaluate.in_set(GraphEvaluation));
+    }
+
+    /// Evaluates one frame and submits its GPU work on the renderer queue.
+    pub fn next_frame(&mut self) -> RenderResult<RendererFrame> {
         let frame = self.renderer.render_graph()?;
         let mut errors = Vec::with_capacity(frame.errors.len());
         if !frame.errors.is_empty() {
@@ -71,6 +82,19 @@ impl RenderSession for GraphSession {
             values,
             textures,
         })
+    }
+
+    fn evaluate(mut session: NonSendMut<Self>, mut commands: Commands) {
+        match session.next_frame() {
+            Ok(frame) => {
+                commands.remove_resource::<RenderFailure>();
+                commands.insert_resource(frame);
+            }
+            Err(error) => {
+                commands.remove_resource::<RendererFrame>();
+                commands.insert_resource(RenderFailure(error));
+            }
+        }
     }
 }
 
@@ -213,7 +237,6 @@ fn describe_graph(graph: &Graph) -> GraphDescription {
             name: operator.display_name().to_owned(),
             ports: operator.port_specs(),
             issue: None,
-            detailed_view: operator.detailed_view_factory(),
         })
         .collect();
     operators.sort_by_key(|operator| operator.id.0);

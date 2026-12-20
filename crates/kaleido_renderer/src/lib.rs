@@ -2,12 +2,19 @@
 
 use std::collections::{HashMap, HashSet};
 
+mod demo;
 mod execution;
+mod frame;
 pub mod operator_examples;
 mod plan;
 mod session;
+pub use demo::demo_app;
+pub use frame::{
+    GraphDescription, OperatorDescription, OperatorIssue, OutputValue, RenderFailure, RenderResult,
+    RendererFrame, TextureFrame,
+};
 pub use operator_examples::SolidColor;
-pub use session::GraphSession;
+pub use session::{GraphEvaluation, GraphSession};
 
 use bevy_ecs::prelude::*;
 use kaleido_core::{

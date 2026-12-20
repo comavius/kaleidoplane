@@ -4,14 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-iced = { version = "0.14", default-features = false, features = ["thread-pool", "wayland", "wgpu", "x11"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-ash = { version = "0.38", default-features = false, features = ["debug", "std"] }
-futures = "0.3"
-iced_graphics = "0.14"
-iced_nodegraph = "0.5"
-iced_wgpu = { version = "0.14", default-features = false }
-kaleido_core = { path = "../kaleido_core" }
-thiserror = "2"
-wgpu = { workspace = true, default-features = true }
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "async_executor", "bevy_log", "bevy_asset", "bevy_core_pipeline",
+    "bevy_sprite_render", "bevy_window",
+] }
+kaleido_renderer = { path = "../kaleido_renderer" }
+wgpu.workspace = true
+winit = { version = "0.30", default-features = false, features = [
+    "rwh_06", "x11", "wayland", "wayland-dlopen",
+] }

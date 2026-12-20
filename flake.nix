@@ -15,7 +15,7 @@
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.pkg-config ];
           buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.alsa-lib ];
           shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-            # Iced and wgpu load these libraries at runtime.
+            # Winit and wgpu load these libraries at runtime.
             export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath (with pkgs; [
               libx11
               libxcursor

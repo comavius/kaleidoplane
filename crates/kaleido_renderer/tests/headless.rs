@@ -12,10 +12,9 @@ use kaleido_core::{
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
     operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
-    renderer::{OperatorIssue, OutputValue, RenderSession},
 };
 use kaleido_renderer::{
-    GraphError, GraphSession, Renderer,
+    GraphError, GraphSession, OperatorIssue, OutputValue, Renderer, RendererFrame, demo_app,
     operator_examples::{
         AddF32, AddGpuF32, ConcatStrings, ConstantF32, ConstantString, CopyTexture2D,
         GrayscaleTexture, MinMaxF32, ScaleF32, SolidColor, UploadF32,
@@ -23,6 +22,23 @@ use kaleido_renderer::{
 };
 
 const SIZE: [u32; 2] = [16, 16];
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn fixed_demo_apps_keep_separate_graph_state() {
+    let renderer = open_renderer();
+    let mut first = demo_app(renderer.device().clone(), renderer.queue().clone());
+    let mut second = demo_app(renderer.device().clone(), renderer.queue().clone());
+
+    first.update();
+    first.update();
+    second.update();
+
+    let first = first.world().resource::<RendererFrame>();
+    let second = second.world().resource::<RendererFrame>();
+    assert!(matches!(&first.values[&output(1)], OutputValue::Text(value) if value == "0.2500"));
+    assert!(matches!(&second.values[&output(1)], OutputValue::Text(value) if value == "0.0000"));
+}
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
@@ -86,9 +102,11 @@ fn session_keeps_failed_and_blocked_nodes_in_the_graph_description() {
     graph.nodes.insert(NodeId(3), Box::new(ConstantF32(3.0)));
     connect(&mut graph, 1, 2, 0);
     let edges = graph.edges.clone();
-    let mut session = GraphSession::new(open_renderer(), graph);
+    let mut app = bevy_app::App::new();
+    GraphSession::new(open_renderer(), graph).install(&mut app);
 
-    let frame = session.next_frame().unwrap();
+    app.update();
+    let frame = app.world_mut().remove_resource::<RendererFrame>().unwrap();
     let description = frame.graph.unwrap();
     assert_eq!(description.edges, edges);
     let [failed, blocked, healthy] = description.operators.as_slice() else {
@@ -102,7 +120,8 @@ fn session_keeps_failed_and_blocked_nodes_in_the_graph_description() {
     assert!(dropped.load(Ordering::Relaxed));
     assert!(matches!(&frame.values[&output(3)], OutputValue::Text(value) if value == "3.0000"));
 
-    let next = session.next_frame().unwrap();
+    app.update();
+    let next = app.world().resource::<RendererFrame>();
     assert!(next.graph.is_none());
     assert!(next.errors.is_empty());
     assert_eq!(next.values.len(), 1);
