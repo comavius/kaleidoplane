@@ -45,7 +45,7 @@ cargo build --target wasm32-wasip1 --release
 
 GPU 操作には `wasi:webgpu@0.3.0-rc.2` を使います。Rust では `kaleido_plugin_wasm::webgpu` で操作できます。`data::texture` と `data::buffer` は入力値を WASI WebGPU のリソースとして借り出し、`data::output_texture` と `data::output_buffer` は描画先などを GPU リソースのまま出力ポートに渡します。
 
-ゲストが `submit` したコマンドは、レンダラーがフレームの他のコマンドとまとめてグラフの依存順で送信します。評価中の GPU データの読み戻しや GPU 完了待ちは非対応です。
+ゲストの `submit` は仮想キューにコマンドを登録します。`on-submitted-work-done` は仮想キューの処理として即時に完了します。実 GPU への投入は評価に成功した後で、レンダラーがフレームの他のコマンドとまとめてグラフの依存順で処理します。GPU データの読み戻しには対応していません。`MAP_WRITE` のマッピングは CPU 側で行い、`unmap` 時にアップロードを記録します。
 
 ## Bevy のテクスチャ出力サンプルを動かす
 

@@ -14,7 +14,7 @@ use kaleido_core::{
     data_spec::{CpuDataSpec, DataSpec, GpuDataSpec},
     operator::{InputRequirement, PortSpecs},
 };
-use wasi_webgpu_wasmtime::wasi::webgpu::webgpu::{GpuBuffer, GpuTexture};
+use kaleido_wasi_webgpu::{Buffer as GpuBuffer, Texture as GpuTexture};
 use wasmtime::{Result, bail, component::Resource, ensure, format_err};
 
 use crate::{
@@ -257,17 +257,17 @@ impl Host for State {
     }
 
     fn texture(&mut self, source: u32) -> Result<Resource<GpuTexture>> {
-        let texture = self.frame.import_texture(self.native_texture(source)?)?;
+        let texture = GpuTexture::borrowed(self.native_texture(source)?.clone());
         Ok(self.table.push(texture)?)
     }
 
     fn buffer(&mut self, source: u32) -> Result<Resource<GpuBuffer>> {
-        let buffer = self.frame.import_buffer(self.native_buffer(source)?)?;
+        let buffer = GpuBuffer::borrowed(self.native_buffer(source)?.clone());
         Ok(self.table.push(buffer)?)
     }
 
     fn output_texture(&mut self, index: u32, texture: Resource<GpuTexture>) -> Result<()> {
-        let resource = self.frame.export_texture(self.table.get(&texture)?);
+        let resource = self.table.get(&texture)?.export()?;
         let (block_w, block_h) = resource.format().block_dimensions();
         ensure!(
             (block_w, block_h) == (1, 1),
@@ -302,7 +302,7 @@ impl Host for State {
     }
 
     fn output_buffer(&mut self, index: u32, buffer: Resource<GpuBuffer>) -> Result<()> {
-        let resource = self.frame.export_buffer(self.table.get(&buffer)?)?;
+        let resource = self.table.get(&buffer)?.export()?;
         let spec = self
             .ports
             .outputs

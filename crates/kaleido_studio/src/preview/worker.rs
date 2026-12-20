@@ -8,7 +8,6 @@ use kaleido_core::{
     graph::OutputPort,
     renderer::{GraphDescription, OutputValue, RenderResult, RenderSessionFactory},
 };
-use wgpu_renderer as wgpu;
 
 use super::{
     linux::{SharedImage, SyncToken},

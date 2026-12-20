@@ -6,4 +6,4 @@ edition = "2024"
 [dependencies]
 kaleido_core = { path = "../kaleido_core" }
 midir = "0.11"
-wgpu = "30"
+wgpu = { workspace = true, default-features = true }

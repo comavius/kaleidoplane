@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use wgpu::hal::{api::Vulkan, vulkan as hal};
-use wgpu_renderer as wgpu;
 
 use super::{
     linux::{SharedImage, SyncToken, enqueue_wait, export_image, required_extensions, signal},

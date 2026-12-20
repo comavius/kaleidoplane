@@ -7,7 +7,7 @@ edition = "2024"
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 kaleido_core = { path = "../kaleido_core" }
 thiserror = "2"
-wgpu = "30"
+wgpu = { workspace = true, default-features = true }
 
 [dev-dependencies]
 bevy_tasks = { version = "0.20", default-features = false }
