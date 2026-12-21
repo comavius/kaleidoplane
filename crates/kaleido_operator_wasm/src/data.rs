@@ -12,7 +12,7 @@ use kaleido_core::{
         vector::VectorData,
     },
     data_spec::{CpuDataSpec, DataSpec, GpuDataSpec},
-    operator::{InputRequirement, PortSpecs},
+    operator::{InputRequirement, OutputRequirement, PortSpecs},
 };
 use kaleido_wasi_webgpu::{Buffer as GpuBuffer, Texture as GpuTexture};
 use wasmtime::{Result, bail, component::Resource, ensure, format_err};
@@ -55,20 +55,29 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn take_outputs(&mut self, specs: &[DataSpec]) -> Result<Vec<Data>> {
+    pub(crate) fn take_outputs(
+        &mut self,
+        specs: &[(DataSpec, OutputRequirement)],
+    ) -> Result<Vec<Option<Data>>> {
         let slots = std::mem::take(&mut self.outputs);
         slots
             .into_iter()
             .zip(specs)
             .enumerate()
-            .map(|(index, (slot, spec))| {
-                let handle = slot.ok_or_else(|| format_err!("missing output port {index}"))?;
+            .map(|(index, (slot, &(spec, requirement)))| {
+                let Some(handle) = slot else {
+                    ensure!(
+                        requirement == OutputRequirement::Optional,
+                        "missing output port {index}"
+                    );
+                    return Ok(None);
+                };
                 let data = self.data(handle)?;
                 ensure!(
-                    matches_spec(data, *spec),
+                    matches_spec(data, spec),
                     "data does not match output port {index}"
                 );
-                self.clone_data(handle)
+                self.clone_data(handle).map(Some)
             })
             .collect()
     }
@@ -303,7 +312,7 @@ impl Host for State {
 
     fn output_buffer(&mut self, index: u32, buffer: Resource<GpuBuffer>) -> Result<()> {
         let resource = self.table.get(&buffer)?.export()?;
-        let spec = self
+        let (spec, _) = self
             .ports
             .outputs
             .get(index as usize)

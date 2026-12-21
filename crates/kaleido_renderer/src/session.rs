@@ -48,8 +48,9 @@ impl GraphSession {
             let mut failed = HashMap::new();
             for error in frame.errors {
                 let message = error.to_string();
-                if let GraphError::Evaluation { node, .. } | GraphError::OutputCount { node, .. } =
-                    error
+                if let GraphError::Evaluation { node, .. }
+                | GraphError::OutputCount { node, .. }
+                | GraphError::MissingOutput(OutputPort { node, .. }) = error
                 {
                     failed.insert(node, message.clone());
                 }

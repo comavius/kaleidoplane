@@ -3,7 +3,7 @@
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
 };
 
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -94,13 +94,14 @@ impl Operator for WgslRender {
         let [width, height] = self.size;
         PortSpecs {
             inputs: vec![],
-            outputs: vec![DataSpec::Gpu(GpuDataSpec::Texture2D(
-                GpuTexture2DDataSpec {
+            outputs: vec![(
+                DataSpec::Gpu(GpuDataSpec::Texture2D(GpuTexture2DDataSpec {
                     width: width as usize,
                     height: height as usize,
                     element_size: 4,
-                },
-            ))],
+                })),
+                OutputRequirement::Required,
+            )],
         }
     }
 
@@ -147,6 +148,6 @@ impl Operator for WgslRender {
             element_size: 4,
             resource: texture,
         });
-        Ok((vec![output], vec![encoder.finish()]))
+        Ok((vec![Some(output)], vec![encoder.finish()]))
     }
 }

@@ -39,6 +39,8 @@ cargo build --target wasm32-wasip1 --release
 
 生成した `.wasm` は、ホスト側で `kaleido_operator_wasm` を使って読み込みます。ポートの型とサイズはグラフ側で宣言します。`data::input_value` と `data::output_value` で CPU の値を読み書きできます。データハンドルの有効期間は 1 回の評価です。
 
+ホスト側の `PortSpecs` で出力を `OutputRequirement::Optional` と宣言できます。ゲストがその評価でポートに書き込まずに `Ok(())` を返すと、出力は `None` になります。CPU と GPU のどちらの出力にも適用されます。必須出力は評価が成功するたびに書き込んでください。
+
 プラグイン ABI は `kaleido:plugin@0.4.0` です。旧 ABI の Wasm はこの SDK で再ビルドしてください。
 
 ## GPU リソースを使う

@@ -15,7 +15,7 @@ use kaleido_core::{
         gpu_buffer::GpuBufferDataSpec,
     },
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 use kaleido_operator_wasm::{Error, WasmOperator};
 use kaleido_renderer::{GraphError, Renderer};
@@ -35,7 +35,10 @@ fn plugin_ports() -> PortSpecs {
             .into_iter()
             .map(|spec| (spec, InputRequirement::Required))
             .collect(),
-        outputs: vec![BUFFER, SCALAR],
+        outputs: vec![
+            (BUFFER, OutputRequirement::Required),
+            (SCALAR, OutputRequirement::Required),
+        ],
     }
 }
 
@@ -72,7 +75,11 @@ impl Operator for Inputs {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![],
-            outputs: vec![BUFFER, BUFFER, SCALAR],
+            outputs: vec![
+                (BUFFER, OutputRequirement::Required),
+                (BUFFER, OutputRequirement::Required),
+                (SCALAR, OutputRequirement::Required),
+            ],
         }
     }
 
@@ -81,9 +88,9 @@ impl Operator for Inputs {
         encoder.copy_buffer_to_buffer(&self.upload, 0, &self.source, 0, Some(12));
         Ok((
             vec![
-                buffer_data(&self.source),
-                buffer_data(&self.destination),
-                Data::CpuF32(CpuF32Data(self.control)),
+                Some(buffer_data(&self.source)),
+                Some(buffer_data(&self.destination)),
+                Some(Data::CpuF32(CpuF32Data(self.control))),
             ],
             vec![encoder.finish()],
         ))
@@ -164,7 +171,7 @@ fn component() -> Vec<u8> {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
-fn midi_values_round_trip_through_guest() {
+fn midi_values_and_optional_outputs_round_trip_through_guest() {
     let renderer = block_on(Renderer::new()).unwrap();
     let midi = DataSpec::Cpu(CpuDataSpec::Midi(CpuMidiDataSpec));
     let batch = DataSpec::Cpu(CpuDataSpec::MidiVector(CpuMidiVectorDataSpec));
@@ -173,7 +180,11 @@ fn midi_values_round_trip_through_guest() {
             (midi, InputRequirement::Required),
             (batch, InputRequirement::Required),
         ],
-        outputs: vec![midi, batch],
+        outputs: vec![
+            (midi, OutputRequirement::Required),
+            (batch, OutputRequirement::Required),
+            (midi, OutputRequirement::Optional),
+        ],
     };
     let guest = WasmOperator::new(
         renderer.device(),
@@ -183,7 +194,8 @@ fn midi_values_round_trip_through_guest() {
         component(),
         Duration::from_secs(2),
     )
-    .unwrap();
+    .unwrap()
+    .reuse_instance();
     let message = CpuMidiData {
         timestamp_micros: u64::from(u32::MAX) + 1,
         bytes: vec![0x90, 60, 127],
@@ -204,14 +216,20 @@ fn midi_values_round_trip_through_guest() {
             )
             .unwrap();
         let [
-            Data::CpuMidi(output_message),
-            Data::CpuMidiVector(output_batch),
+            Some(Data::CpuMidi(output_message)),
+            Some(Data::CpuMidiVector(output_batch)),
+            optional_message,
         ] = outputs.as_slice()
         else {
             panic!("expected a MIDI message and batch");
         };
         assert_eq!(output_message, &message);
         assert_eq!(output_batch, &batch);
+        match (optional_message, batch.messages.first()) {
+            (Some(Data::CpuMidi(actual)), Some(expected)) => assert_eq!(actual, expected),
+            (None, None) => {}
+            _ => panic!("expected the optional output to match the first MIDI message"),
+        }
         assert!(commands.is_empty());
     }
 }

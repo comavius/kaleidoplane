@@ -3,7 +3,7 @@ use kaleido_core::{
     data::Data,
     data_spec::{DataSpec, GpuDataSpec, gpu_buffer::GpuBufferDataSpec},
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::Operator,
+    operator::{Operator, OutputRequirement},
 };
 use kaleido_operator_wgpu::{
     WgslCompute, WgslRender, wgsl_compute::Error as WgslComputeError,
@@ -34,13 +34,16 @@ fn dispatches_a_compute_shader_and_reads_the_graph_buffer() {
         WgslCompute::new(renderer.device(), COMPUTE_OUTPUT, [2, 1, 1], COMPUTE_SHADER).unwrap();
     assert_eq!(
         compute.port_specs().outputs,
-        [DataSpec::Gpu(GpuDataSpec::Buffer(COMPUTE_OUTPUT))]
+        [(
+            DataSpec::Gpu(GpuDataSpec::Buffer(COMPUTE_OUTPUT)),
+            OutputRequirement::Required
+        )]
     );
     let mut graph = Graph::default();
     graph.nodes.insert(NodeId(1), Box::new(compute));
     renderer.set_graph(graph);
 
-    let Data::GpuBuffer(value) = renderer.render_frame(output(1)).unwrap().data else {
+    let Some(Data::GpuBuffer(value)) = renderer.render_frame(output(1)).unwrap().data else {
         panic!("expected a GPU buffer");
     };
     assert_eq!(value.len, COMPUTE_OUTPUT.len);
@@ -160,7 +163,7 @@ fn output(node: u64) -> OutputPort {
 }
 
 fn assert_texture_pixels(renderer: &mut Renderer, node: u64, expected: [u8; 4]) {
-    let Data::GpuTexture2D(value) = renderer.render_frame(output(node)).unwrap().data else {
+    let Some(Data::GpuTexture2D(value)) = renderer.render_frame(output(node)).unwrap().data else {
         panic!("expected a texture");
     };
     assert_submitted_texture_pixels(renderer, &value.resource, expected);

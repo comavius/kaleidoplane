@@ -8,7 +8,7 @@ use kaleido_core::{
         cpu_midi::{CpuMidiData, CpuMidiVectorData},
     },
     data_spec::{CpuDataSpec, DataSpec, cpu_midi::CpuMidiVectorDataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 use midir::{ConnectError, MidiInputConnection, MidiOutputConnection};
 
@@ -72,16 +72,17 @@ impl Operator for MidiInputOperator {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: Vec::new(),
-            outputs: vec![DataSpec::Cpu(CpuDataSpec::MidiVector(
-                CpuMidiVectorDataSpec,
-            ))],
+            outputs: vec![(
+                DataSpec::Cpu(CpuDataSpec::MidiVector(CpuMidiVectorDataSpec)),
+                OutputRequirement::Required,
+            )],
         }
     }
 
     fn evaluate(&self, _: &wgpu::Device, _inputs: Vec<Option<Data>>) -> EvaluationResult {
         let messages = std::mem::take(&mut *self.pending.lock().unwrap());
         Ok((
-            vec![Data::CpuMidiVector(CpuMidiVectorData { messages })],
+            vec![Some(Data::CpuMidiVector(CpuMidiVectorData { messages }))],
             Vec::new(),
         ))
     }

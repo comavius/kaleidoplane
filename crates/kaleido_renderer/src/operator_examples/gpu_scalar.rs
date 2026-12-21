@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, gpu_f32::GpuF32Data},
     data_spec::{DataSpec, GpuDataSpec, gpu_f32::GpuF32DataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 use wgpu::util::DeviceExt;
 
@@ -27,7 +27,7 @@ impl Operator for UploadF32 {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![(CPU_F32, InputRequirement::Required)],
-            outputs: vec![GPU_F32],
+            outputs: vec![(GPU_F32, OutputRequirement::Required)],
         }
     }
 
@@ -46,7 +46,7 @@ impl Operator for UploadF32 {
         let output = storage_scalar(&self.0);
         encoder.copy_buffer_to_buffer(&source, 0, &output, 0, SCALAR_BYTES);
         Ok((
-            vec![Data::GpuF32(GpuF32Data(output))],
+            vec![Some(Data::GpuF32(GpuF32Data(output)))],
             vec![encoder.finish()],
         ))
     }
@@ -86,7 +86,7 @@ impl Operator for AddGpuF32 {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![(GPU_F32, InputRequirement::Required); 2],
-            outputs: vec![GPU_F32],
+            outputs: vec![(GPU_F32, OutputRequirement::Required)],
         }
     }
 
@@ -120,7 +120,7 @@ impl Operator for AddGpuF32 {
         pass.dispatch_workgroups(1, 1, 1);
         drop(pass);
         Ok((
-            vec![Data::GpuF32(GpuF32Data(output))],
+            vec![Some(Data::GpuF32(GpuF32Data(output)))],
             vec![encoder.finish()],
         ))
     }

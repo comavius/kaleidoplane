@@ -17,7 +17,7 @@ use kaleido_core::{
         cpu_osc::{CpuOscData, CpuOscVectorData},
     },
     data_spec::{CpuDataSpec, DataSpec, cpu_osc::CpuOscVectorDataSpec},
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
 };
 
 mod decode;
@@ -78,12 +78,15 @@ impl Operator for OscInputOperator {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: Vec::new(),
-            outputs: vec![DataSpec::Cpu(CpuDataSpec::OscVector(CpuOscVectorDataSpec))],
+            outputs: vec![(
+                DataSpec::Cpu(CpuDataSpec::OscVector(CpuOscVectorDataSpec)),
+                OutputRequirement::Required,
+            )],
         }
     }
 
     fn evaluate(&self, _: &wgpu::Device, _inputs: Vec<Option<Data>>) -> EvaluationResult {
-        Ok((vec![self.drain()], Vec::new()))
+        Ok((vec![Some(self.drain())], Vec::new()))
     }
 }
 
@@ -130,7 +133,10 @@ mod tests {
         assert!(spec.inputs.is_empty());
         assert_eq!(
             spec.outputs,
-            [DataSpec::Cpu(CpuDataSpec::OscVector(CpuOscVectorDataSpec))]
+            [(
+                DataSpec::Cpu(CpuDataSpec::OscVector(CpuOscVectorDataSpec)),
+                OutputRequirement::Required
+            )]
         );
 
         let Data::CpuOscVector(initial) = input.drain() else {

@@ -12,6 +12,9 @@ impl Operator for GraphTest {
                 return Err("expected a MIDI batch".into());
             };
             data::output_value(0, &data::Value::Midi(message));
+            if let Some(first_message) = batch.first() {
+                data::output_value(2, &data::Value::Midi(first_message.clone()));
+            }
             data::output_value(1, &data::Value::MidiVector(batch));
             return Ok(());
         }

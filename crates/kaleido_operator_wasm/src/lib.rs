@@ -246,7 +246,7 @@ impl WasmOperator {
         &self,
         Runtime { store, evaluate }: &mut Runtime,
         inputs: Vec<Option<Data>>,
-    ) -> Result<(Vec<Data>, Vec<wgpu::CommandBuffer>), Error> {
+    ) -> Result<(Vec<Option<Data>>, Vec<wgpu::CommandBuffer>), Error> {
         let state = store.data_mut();
         state.inputs.clear();
         state.outputs.resize(self.ports.outputs.len(), None);

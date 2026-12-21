@@ -11,7 +11,7 @@ use kaleido_core::{
     data::{Data, cpu_f32::CpuF32Data},
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 use kaleido_renderer::{
     GraphError, GraphSession, OperatorIssue, OutputValue, Renderer, RendererFrame, demo_app,
@@ -259,6 +259,94 @@ fn renders_wired_graph_and_reads_back_the_selected_output() {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
+fn optional_outputs_reach_optional_inputs_and_reject_required_connections() {
+    let mut renderer = open_renderer();
+    for value in [None, Some(3.0)] {
+        let mut graph = Graph::default();
+        graph.nodes.insert(
+            NodeId(1),
+            Box::new(ScalarOutput(OutputRequirement::Optional, value)),
+        );
+        graph.nodes.insert(NodeId(2), Box::new(ConstantF32(2.0)));
+        graph.nodes.insert(NodeId(3), Box::new(ScaleF32(5.0)));
+        connect(&mut graph, 2, 3, 0);
+        connect(&mut graph, 1, 3, 1);
+        renderer.set_graph(graph);
+
+        let frame = renderer.render_graph().unwrap();
+        assert!(frame.errors.is_empty());
+        assert_eq!(frame.outputs.contains_key(&output(1)), value.is_some());
+        let Data::CpuF32(scaled) = &frame.outputs[&output(3)] else {
+            panic!("expected a CPU scalar");
+        };
+        assert_eq!(scaled.0, 2.0 * value.unwrap_or(5.0));
+        assert_eq!(
+            renderer.render_frame(output(1)).unwrap().data.map(|data| {
+                let Data::CpuF32(scalar) = data else {
+                    panic!("expected a CPU scalar");
+                };
+                scalar.0
+            }),
+            value,
+        );
+
+        let mut graph = Graph::default();
+        graph.nodes.insert(
+            NodeId(1),
+            Box::new(ScalarOutput(OutputRequirement::Optional, value)),
+        );
+        graph.nodes.insert(NodeId(2), Box::new(ScaleF32(5.0)));
+        connect(&mut graph, 1, 2, 0);
+        let edge = &graph.edges[0];
+        let expected = GraphError::OptionalOutputToRequiredInput {
+            source_port: edge.source,
+            destination: edge.destination,
+        };
+        renderer.set_graph(graph);
+        assert!(matches!(renderer.render_graph(), Err(error) if error == expected));
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn rejects_missing_required_output() {
+    let mut renderer = open_renderer();
+    let mut graph = Graph::default();
+    graph.nodes.insert(
+        NodeId(1),
+        Box::new(ScalarOutput(OutputRequirement::Required, None)),
+    );
+    renderer.set_graph(graph);
+    assert!(matches!(
+        renderer.render_frame(output(1)),
+        Err(GraphError::MissingOutput(port)) if port == output(1)
+    ));
+}
+
+struct ScalarOutput(OutputRequirement, Option<f32>);
+
+impl Operator for ScalarOutput {
+    fn display_name(&self) -> &str {
+        "Scalar output"
+    }
+
+    fn port_specs(&self) -> PortSpecs {
+        PortSpecs {
+            inputs: vec![],
+            outputs: vec![(DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec)), self.0)],
+        }
+    }
+
+    fn evaluate(&self, _: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
+        Ok((
+            vec![self.1.map(|value| Data::CpuF32(CpuF32Data(value)))],
+            vec![],
+        ))
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
 fn evaluates_operator_examples_across_cpu_and_gpu() {
     let mut renderer = open_renderer();
     let device = renderer.device();
@@ -323,7 +411,7 @@ fn evaluates_operator_examples_across_cpu_and_gpu() {
     renderer.set_graph(graph);
 
     assert_texture_pixels(&mut renderer, 5, [128, 128, 128, 255]);
-    let Data::GpuF32(value) = renderer.render_frame(output(8)).unwrap().data else {
+    let Some(Data::GpuF32(value)) = renderer.render_frame(output(8)).unwrap().data else {
         panic!("expected a GPU scalar");
     };
     let readback = readback_buffer(&renderer, 4);
@@ -337,15 +425,15 @@ fn evaluates_operator_examples_across_cpu_and_gpu() {
         2.5
     );
 
-    let Data::CpuF32(scaled) = renderer.render_frame(output(9)).unwrap().data else {
+    let Some(Data::CpuF32(scaled)) = renderer.render_frame(output(9)).unwrap().data else {
         panic!("expected a CPU scalar");
     };
     assert_eq!(scaled.0, 2.5);
-    let Data::CpuF32(minimum) = renderer.render_frame(output(14)).unwrap().data else {
+    let Some(Data::CpuF32(minimum)) = renderer.render_frame(output(14)).unwrap().data else {
         panic!("expected the minimum CPU scalar");
     };
     assert_eq!(minimum.0, 0.75);
-    let Data::CpuString(joined) = renderer.render_frame(output(12)).unwrap().data else {
+    let Some(Data::CpuString(joined)) = renderer.render_frame(output(12)).unwrap().data else {
         panic!("expected a CPU string");
     };
     assert_eq!(joined.0, "虹 plane");
@@ -378,7 +466,7 @@ fn evaluates_independent_branches_concurrently() {
     for _ in 0..2 {
         *rendezvous.0.lock().unwrap() = 0;
         let frame = renderer.render_frame(output(4)).unwrap();
-        assert!(matches!(frame.data, Data::CpuF32(CpuF32Data(4.0))));
+        assert!(matches!(frame.data, Some(Data::CpuF32(CpuF32Data(4.0)))));
     }
 }
 
@@ -393,7 +481,7 @@ impl Operator for ParallelProbe {
         let scalar = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec));
         PortSpecs {
             inputs: vec![(scalar, InputRequirement::Required)],
-            outputs: vec![scalar],
+            outputs: vec![(scalar, OutputRequirement::Required)],
         }
     }
 
@@ -410,7 +498,9 @@ impl Operator for ParallelProbe {
             "both independent operators must enter evaluate together"
         );
         Ok((
-            vec![inputs.pop().flatten().expect("upstream scalar evaluated")],
+            vec![Some(
+                inputs.pop().flatten().expect("upstream scalar evaluated"),
+            )],
             Vec::new(),
         ))
     }
@@ -439,7 +529,7 @@ fn output(node: u64) -> OutputPort {
 }
 
 fn assert_texture_pixels(renderer: &mut Renderer, node: u64, expected: [u8; 4]) {
-    let Data::GpuTexture2D(value) = renderer.render_frame(output(node)).unwrap().data else {
+    let Some(Data::GpuTexture2D(value)) = renderer.render_frame(output(node)).unwrap().data else {
         panic!("expected a texture");
     };
     assert_submitted_texture_pixels(renderer, &value.resource, expected);

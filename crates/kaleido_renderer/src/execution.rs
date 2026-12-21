@@ -4,6 +4,7 @@ use bevy_ecs::{prelude::*, schedule::MultiThreadedExecutor};
 use kaleido_core::{
     data::Data,
     graph::{Graph, NodeId, OutputPort},
+    operator::OutputRequirement,
 };
 
 use crate::{
@@ -43,7 +44,7 @@ struct NodeWork {
 }
 
 struct RecordedNode {
-    outputs: Vec<Data>,
+    outputs: Vec<Option<Data>>,
     commands: Vec<wgpu::CommandBuffer>,
 }
 
@@ -84,21 +85,33 @@ impl FrameWork {
                     let Some(Ok(recorded)) = upstream.result.get() else {
                         return;
                     };
-                    Some(recorded.outputs[source.index].clone())
+                    recorded.outputs[source.index].clone()
                 }
             };
             inputs.push(input);
         }
 
         let result = match graph.nodes[&id].evaluate(device, inputs) {
-            Ok((outputs, commands)) if outputs.len() == work.node.output_count => {
-                Ok(RecordedNode { outputs, commands })
+            Ok((outputs, _)) if outputs.len() != work.node.outputs.len() => {
+                Err(GraphError::OutputCount {
+                    node: id,
+                    actual: outputs.len(),
+                    expected: work.node.outputs.len(),
+                })
             }
-            Ok((outputs, _)) => Err(GraphError::OutputCount {
-                node: id,
-                actual: outputs.len(),
-                expected: work.node.output_count,
-            }),
+            Ok((outputs, commands)) => {
+                let missing =
+                    outputs
+                        .iter()
+                        .zip(&work.node.outputs)
+                        .position(|(data, &requirement)| {
+                            data.is_none() && requirement == OutputRequirement::Required
+                        });
+                match missing {
+                    Some(index) => Err(GraphError::MissingOutput(OutputPort { node: id, index })),
+                    None => Ok(RecordedNode { outputs, commands }),
+                }
+            }
             Err(error) => Err(GraphError::Evaluation {
                 node: id,
                 message: error.to_string(),
@@ -120,15 +133,15 @@ impl FrameWork {
             match work.result.into_inner() {
                 Some(Ok(recorded)) => {
                     commands.extend(recorded.commands);
-                    outputs.extend(recorded.outputs.into_iter().enumerate().map(
+                    outputs.extend(recorded.outputs.into_iter().enumerate().filter_map(
                         |(index, data)| {
-                            (
+                            Some((
                                 OutputPort {
                                     node: work.node.id,
                                     index,
                                 },
-                                data,
-                            )
+                                data?,
+                            ))
                         },
                     ));
                 }

@@ -46,12 +46,14 @@ struct OperatorGraph(Graph);
 
 /// One evaluated graph output and the associated GPU submission.
 pub struct Frame {
-    pub data: Data,
+    /// The output value, or `None` when an optional output is omitted.
+    pub data: Option<Data>,
     pub submission: wgpu::SubmissionIndex,
 }
 
 /// The successful outputs and node errors from a graph evaluation.
 pub struct GraphFrame {
+    /// Output ports that produced a value.
     pub outputs: HashMap<OutputPort, Data>,
     pub submission: wgpu::SubmissionIndex,
     /// Evaluation errors for operators removed during this frame.
@@ -113,13 +115,12 @@ impl Renderer {
 
     pub fn render_frame(&mut self, output: OutputPort) -> Result<Frame, GraphError> {
         let mut frame = self.render(Some(output))?;
-        let data = frame.outputs.remove(&output).ok_or_else(|| {
-            frame
-                .errors
-                .into_iter()
-                .next()
-                .unwrap_or(GraphError::BlockedOutput(output))
-        })?;
+        let data = frame.outputs.remove(&output);
+        if data.is_none()
+            && let Some(error) = frame.errors.into_iter().next()
+        {
+            return Err(error);
+        }
         Ok(Frame {
             data,
             submission: frame.submission,

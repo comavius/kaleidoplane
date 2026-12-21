@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 
 use super::scalar::CPU_F32;
@@ -31,7 +31,10 @@ impl Operator for SolidColor {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![],
-            outputs: vec![rgba8_spec([self.texture.width(), self.texture.height()])],
+            outputs: vec![(
+                rgba8_spec([self.texture.width(), self.texture.height()]),
+                OutputRequirement::Required,
+            )],
         }
     }
 
@@ -39,7 +42,7 @@ impl Operator for SolidColor {
         let mut encoder = device.create_command_encoder(&Default::default());
         clear_texture(&mut encoder, &self.texture, self.color);
         Ok((
-            vec![texture_data(self.texture.clone())],
+            vec![Some(texture_data(self.texture.clone()))],
             vec![encoder.finish()],
         ))
     }
@@ -70,7 +73,7 @@ impl Operator for GrayscaleTexture {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![(CPU_F32, InputRequirement::Required)],
-            outputs: vec![rgba8_spec(self.size)],
+            outputs: vec![(rgba8_spec(self.size), OutputRequirement::Required)],
         }
     }
 
@@ -96,7 +99,7 @@ impl Operator for GrayscaleTexture {
             a: 1.0,
         };
         clear_texture(&mut encoder, &texture, color);
-        Ok((vec![texture_data(texture)], vec![encoder.finish()]))
+        Ok((vec![Some(texture_data(texture))], vec![encoder.finish()]))
     }
 }
 
@@ -126,7 +129,7 @@ impl Operator for CopyTexture2D {
         let spec = rgba8_spec(self.size);
         PortSpecs {
             inputs: vec![(spec, InputRequirement::Required)],
-            outputs: vec![spec],
+            outputs: vec![(spec, OutputRequirement::Required)],
         }
     }
 
@@ -152,7 +155,7 @@ impl Operator for CopyTexture2D {
             texture.as_image_copy(),
             texture.size(),
         );
-        Ok((vec![texture_data(texture)], vec![encoder.finish()]))
+        Ok((vec![Some(texture_data(texture))], vec![encoder.finish()]))
     }
 }
 

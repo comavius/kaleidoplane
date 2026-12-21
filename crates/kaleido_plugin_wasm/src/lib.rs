@@ -22,18 +22,22 @@ pub use __bindings::Guest as Operator;
 pub use wasdk::webgpu;
 
 /// Input and output values. Handles refer to resources in the current evaluation.
+///
+/// Write every required output on each successful evaluation. To produce `None`
+/// on an optional output port, leave it unwritten for that evaluation. The host
+/// declares which ports are optional.
 pub mod data {
     pub use crate::__bindings::kaleido::plugin::data::{
         BufferShape, Handle, MidiMessage, OscArgument, OscMessage, TextureShape, Value, buffer,
         input, output, output_buffer, output_texture, read, texture, write,
     };
 
-    /// Reads an input value. An unconnected optional port returns `None`.
+    /// Reads an input value. An optional port without a value returns `None`.
     pub fn input_value(index: u32) -> Option<Value> {
         input(index).map(read)
     }
 
-    /// Writes a value to an output port.
+    /// Writes a value to an output port. To omit an optional output, leave it unwritten.
     pub fn output_value(index: u32, value: &Value) {
         output(index, write(value));
     }

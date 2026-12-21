@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use kaleido_core::{
     graph::{Graph, InputPort, NodeId, OutputPort},
-    operator::{InputRequirement, PortSpecs},
+    operator::{InputRequirement, OutputRequirement, PortSpecs},
 };
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -24,6 +24,11 @@ pub enum GraphError {
         source_port: OutputPort,
         destination: InputPort,
     },
+    #[error("optional output {source_port:?} cannot connect to required input {destination:?}")]
+    OptionalOutputToRequiredInput {
+        source_port: OutputPort,
+        destination: InputPort,
+    },
     #[error("graph contains a cycle through {0:?}")]
     Cycle(NodeId),
     #[error("node {node:?} failed: {message}")]
@@ -36,6 +41,8 @@ pub enum GraphError {
         actual: usize,
         expected: usize,
     },
+    #[error("missing required output: {0:?}")]
+    MissingOutput(OutputPort),
 }
 
 pub(crate) struct Plan {
@@ -45,7 +52,7 @@ pub(crate) struct Plan {
 pub(crate) struct Node {
     pub(crate) id: NodeId,
     pub(crate) inputs: Vec<Option<OutputPort>>,
-    pub(crate) output_count: usize,
+    pub(crate) outputs: Vec<OutputRequirement>,
 }
 
 impl Plan {
@@ -114,7 +121,11 @@ impl Plan {
                 nodes.push(Node {
                     id,
                     inputs,
-                    output_count: specs[&id].outputs.len(),
+                    outputs: specs[&id]
+                        .outputs
+                        .iter()
+                        .map(|&(_, requirement)| requirement)
+                        .collect(),
                 });
                 continue;
             }
@@ -135,12 +146,21 @@ impl Plan {
                 if slot.replace(source).is_some() {
                     return Err(GraphError::MultipleInputs(input));
                 }
-                let source_spec = specs[&source.node]
+                let &(source_spec, output_requirement) = specs[&source.node]
                     .outputs
                     .get(source.index)
                     .ok_or(GraphError::InvalidOutput(source))?;
-                if *source_spec != specs[&id].inputs[input.index].0 {
+                let (input_spec, input_requirement) = specs[&id].inputs[input.index];
+                if source_spec != input_spec {
                     return Err(GraphError::IncompatiblePorts {
+                        source_port: source,
+                        destination: input,
+                    });
+                }
+                if output_requirement == OutputRequirement::Optional
+                    && input_requirement == InputRequirement::Required
+                {
+                    return Err(GraphError::OptionalOutputToRequiredInput {
                         source_port: source,
                         destination: input,
                     });

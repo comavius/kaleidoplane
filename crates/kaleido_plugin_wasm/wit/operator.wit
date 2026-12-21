@@ -49,9 +49,13 @@ interface data {
         gpu-texture(tuple<handle, texture-shape>),
     }
 
+    // An optional input without a value returns none.
     input: func(index: u32) -> option<handle>;
     read: func(source: handle) -> value;
     write: func(contents: value) -> handle;
+    // Output slots start empty on each evaluation. Required outputs must be
+    // written before evaluate succeeds. An unwritten optional output is none.
+    // This also applies to output-texture and output-buffer.
     output: func(index: u32, source: handle);
     texture: func(source: handle) -> gpu-texture;
     buffer: func(source: handle) -> gpu-buffer;

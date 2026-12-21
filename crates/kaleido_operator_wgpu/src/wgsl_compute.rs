@@ -3,7 +3,7 @@
 use kaleido_core::{
     data::{Data, gpu_buffer::GpuBufferData},
     data_spec::{DataSpec, GpuDataSpec, gpu_buffer::GpuBufferDataSpec},
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -122,7 +122,10 @@ impl Operator for WgslCompute {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![],
-            outputs: vec![DataSpec::Gpu(GpuDataSpec::Buffer(self.output))],
+            outputs: vec![(
+                DataSpec::Gpu(GpuDataSpec::Buffer(self.output)),
+                OutputRequirement::Required,
+            )],
         }
     }
 
@@ -154,6 +157,6 @@ impl Operator for WgslCompute {
             len: self.output.len,
             element_size: self.output.element_size,
         });
-        Ok((vec![output], vec![encoder.finish()]))
+        Ok((vec![Some(output)], vec![encoder.finish()]))
     }
 }

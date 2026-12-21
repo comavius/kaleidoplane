@@ -1,7 +1,7 @@
 use kaleido_core::{
     data::{Data, cpu_f32::CpuF32Data},
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, PortSpecs},
+    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 
 pub(super) const CPU_F32: DataSpec = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec));
@@ -17,12 +17,12 @@ impl Operator for ConstantF32 {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![],
-            outputs: vec![CPU_F32],
+            outputs: vec![(CPU_F32, OutputRequirement::Required)],
         }
     }
 
     fn evaluate(&self, _: &wgpu::Device, _: Vec<Option<Data>>) -> EvaluationResult {
-        Ok((vec![Data::CpuF32(CpuF32Data(self.0))], Vec::new()))
+        Ok((vec![Some(Data::CpuF32(CpuF32Data(self.0)))], Vec::new()))
     }
 }
 
@@ -37,7 +37,7 @@ impl Operator for AddF32 {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![(CPU_F32, InputRequirement::Required); 2],
-            outputs: vec![CPU_F32],
+            outputs: vec![(CPU_F32, OutputRequirement::Required)],
         }
     }
 
@@ -45,7 +45,10 @@ impl Operator for AddF32 {
         let [Some(Data::CpuF32(left)), Some(Data::CpuF32(right))] = inputs.as_slice() else {
             panic!("AddF32 requires two CPU scalars");
         };
-        Ok((vec![Data::CpuF32(CpuF32Data(left.0 + right.0))], Vec::new()))
+        Ok((
+            vec![Some(Data::CpuF32(CpuF32Data(left.0 + right.0)))],
+            Vec::new(),
+        ))
     }
 }
 
@@ -60,7 +63,7 @@ impl Operator for MinMaxF32 {
     fn port_specs(&self) -> PortSpecs {
         PortSpecs {
             inputs: vec![(CPU_F32, InputRequirement::Required); 2],
-            outputs: vec![CPU_F32; 2],
+            outputs: vec![(CPU_F32, OutputRequirement::Required); 2],
         }
     }
 
@@ -70,8 +73,8 @@ impl Operator for MinMaxF32 {
         };
         Ok((
             vec![
-                Data::CpuF32(CpuF32Data(left.0.min(right.0))),
-                Data::CpuF32(CpuF32Data(left.0.max(right.0))),
+                Some(Data::CpuF32(CpuF32Data(left.0.min(right.0)))),
+                Some(Data::CpuF32(CpuF32Data(left.0.max(right.0)))),
             ],
             Vec::new(),
         ))
@@ -92,7 +95,7 @@ impl Operator for ScaleF32 {
                 (CPU_F32, InputRequirement::Required),
                 (CPU_F32, InputRequirement::Optional),
             ],
-            outputs: vec![CPU_F32],
+            outputs: vec![(CPU_F32, OutputRequirement::Required)],
         }
     }
 
@@ -105,6 +108,9 @@ impl Operator for ScaleF32 {
             None => self.0,
             Some(_) => panic!("ScaleF32 requires a CPU scalar factor"),
         };
-        Ok((vec![Data::CpuF32(CpuF32Data(value.0 * factor))], Vec::new()))
+        Ok((
+            vec![Some(Data::CpuF32(CpuF32Data(value.0 * factor)))],
+            Vec::new(),
+        ))
     }
 }
