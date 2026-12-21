@@ -1,7 +1,10 @@
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 
 use super::scalar::CPU_F32;
@@ -23,7 +26,14 @@ impl SolidColor {
     }
 }
 
+const EXAMPLE_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["examples", "texture"],
+};
+
 impl Operator for SolidColor {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Solid color"
     }
@@ -66,6 +76,8 @@ impl GrayscaleTexture {
 }
 
 impl Operator for GrayscaleTexture {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Grayscale texture"
     }
@@ -121,6 +133,8 @@ impl CopyTexture2D {
 }
 
 impl Operator for CopyTexture2D {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Copy texture"
     }

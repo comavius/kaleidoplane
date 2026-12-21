@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 bevy_app = { version = "0.20", default-features = false, features = ["std"] }
+enum_dispatch = "0.3.13"
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 bevy_ecs = { version = "0.20", default-features = false, features = ["std", "multi_threaded"] }
 kaleido_core = { path = "../kaleido_core" }

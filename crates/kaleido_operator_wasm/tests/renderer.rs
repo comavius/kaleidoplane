@@ -15,7 +15,10 @@ use kaleido_core::{
         gpu_buffer::GpuBufferDataSpec,
     },
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 use kaleido_operator_wasm::{Error, WasmOperator};
 use kaleido_renderer::{GraphError, Renderer};
@@ -67,7 +70,14 @@ struct Inputs {
     control: f32,
 }
 
+const TEST_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["tests", "wasm"],
+};
+
 impl Operator for Inputs {
+    const MODULE: Module = TEST_MODULE;
+
     fn display_name(&self) -> &str {
         "Inputs"
     }
@@ -100,6 +110,8 @@ impl Operator for Inputs {
 struct Readback(wgpu::Buffer);
 
 impl Operator for Readback {
+    const MODULE: Module = TEST_MODULE;
+
     fn display_name(&self) -> &str {
         "Readback"
     }
@@ -121,10 +133,44 @@ impl Operator for Readback {
     }
 }
 
-fn graph_with_plugin(inputs: Inputs, plugin: WasmOperator) -> Graph {
+enum TestOperator {
+    Inputs(Inputs),
+    Plugin(WasmOperator),
+    Readback(Readback),
+}
+
+impl Operator for TestOperator {
+    const MODULE: Module = TEST_MODULE;
+
+    fn display_name(&self) -> &str {
+        match self {
+            Self::Inputs(operator) => operator.display_name(),
+            Self::Plugin(operator) => operator.display_name(),
+            Self::Readback(operator) => operator.display_name(),
+        }
+    }
+
+    fn port_specs(&self) -> PortSpecs {
+        match self {
+            Self::Inputs(operator) => operator.port_specs(),
+            Self::Plugin(operator) => operator.port_specs(),
+            Self::Readback(operator) => operator.port_specs(),
+        }
+    }
+
+    fn evaluate(&self, device: &wgpu::Device, inputs: Vec<Option<Data>>) -> EvaluationResult {
+        match self {
+            Self::Inputs(operator) => operator.evaluate(device, inputs),
+            Self::Plugin(operator) => operator.evaluate(device, inputs),
+            Self::Readback(operator) => operator.evaluate(device, inputs),
+        }
+    }
+}
+
+fn graph_with_plugin(inputs: Inputs, plugin: WasmOperator) -> Graph<TestOperator> {
     let mut graph = Graph::default();
-    graph.nodes.insert(UPSTREAM, Box::new(inputs));
-    graph.nodes.insert(PLUGIN, Box::new(plugin));
+    graph.nodes.insert(UPSTREAM, TestOperator::Inputs(inputs));
+    graph.nodes.insert(PLUGIN, TestOperator::Plugin(plugin));
     for index in 0..3 {
         graph.edges.push(Edge {
             source: OutputPort {
@@ -172,7 +218,7 @@ fn component() -> Vec<u8> {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn midi_values_and_optional_outputs_round_trip_through_guest() {
-    let renderer = block_on(Renderer::new()).unwrap();
+    let renderer = block_on(Renderer::<WasmOperator>::new()).unwrap();
     let midi = DataSpec::Cpu(CpuDataSpec::Midi(CpuMidiDataSpec));
     let batch = DataSpec::Cpu(CpuDataSpec::MidiVector(CpuMidiVectorDataSpec));
     let ports = PortSpecs {
@@ -280,9 +326,10 @@ fn submitted_commands_follow_graph_and_guest_order() {
     )
     .unwrap();
     let mut graph = graph_with_plugin(inputs, plugin);
-    graph
-        .nodes
-        .insert(DOWNSTREAM, Box::new(Readback(readback.clone())));
+    graph.nodes.insert(
+        DOWNSTREAM,
+        TestOperator::Readback(Readback(readback.clone())),
+    );
     graph.edges.push(Edge {
         source: OutputPort {
             node: PLUGIN,
@@ -309,8 +356,8 @@ fn submitted_commands_follow_graph_and_guest_order() {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn rejects_a_device_from_another_instance() {
-    let renderer = block_on(Renderer::new()).unwrap();
-    let other = block_on(Renderer::new()).unwrap();
+    let renderer = block_on(Renderer::<WasmOperator>::new()).unwrap();
+    let other = block_on(Renderer::<WasmOperator>::new()).unwrap();
     let plugin = WasmOperator::new(
         renderer.device(),
         renderer.queue(),

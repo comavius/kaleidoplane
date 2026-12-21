@@ -3,7 +3,7 @@
 use kaleido_core::{
     data::{Data, gpu_buffer::GpuBufferData},
     data_spec::{DataSpec, GpuDataSpec, gpu_buffer::GpuBufferDataSpec},
-    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
+    operator::{EvaluationResult, Module, Operator, OutputRequirement, PortSpecs, RootModule},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +115,11 @@ impl WgslCompute {
 }
 
 impl Operator for WgslCompute {
+    const MODULE: Module = Module {
+        root: RootModule::Std,
+        path: &["wgpu"],
+    };
+
     fn display_name(&self) -> &str {
         "WGSL compute"
     }

@@ -3,7 +3,7 @@
 use kaleido_core::{
     data::{Data, gpu_texture_2d::GpuTexture2DData},
     data_spec::{DataSpec, GpuDataSpec, gpu_texture_2d::GpuTexture2DDataSpec},
-    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
+    operator::{EvaluationResult, Module, Operator, OutputRequirement, PortSpecs, RootModule},
 };
 
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -86,6 +86,11 @@ impl WgslRender {
 }
 
 impl Operator for WgslRender {
+    const MODULE: Module = Module {
+        root: RootModule::Std,
+        path: &["wgpu"],
+    };
+
     fn display_name(&self) -> &str {
         "WGSL render"
     }

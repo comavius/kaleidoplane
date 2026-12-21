@@ -1,7 +1,10 @@
 use kaleido_core::{
     data::{Data, cpu_f32::CpuF32Data},
     data_spec::{CpuDataSpec, DataSpec, cpu_f32::CpuF32DataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 
 pub(super) const CPU_F32: DataSpec = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSpec));
@@ -9,7 +12,14 @@ pub(super) const CPU_F32: DataSpec = DataSpec::Cpu(CpuDataSpec::F32(CpuF32DataSp
 /// Produces a constant CPU scalar at output 0.
 pub struct ConstantF32(pub f32);
 
+const EXAMPLE_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["examples", "scalar"],
+};
+
 impl Operator for ConstantF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Constant f32"
     }
@@ -30,6 +40,8 @@ impl Operator for ConstantF32 {
 pub struct AddF32;
 
 impl Operator for AddF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Add f32"
     }
@@ -56,6 +68,8 @@ impl Operator for AddF32 {
 pub struct MinMaxF32;
 
 impl Operator for MinMaxF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Min/max f32"
     }
@@ -85,6 +99,8 @@ impl Operator for MinMaxF32 {
 pub struct ScaleF32(pub f32);
 
 impl Operator for ScaleF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Scale f32"
     }

@@ -4,7 +4,7 @@ use bevy_ecs::{prelude::*, schedule::MultiThreadedExecutor};
 use kaleido_core::{
     data::Data,
     graph::{Graph, NodeId, OutputPort},
-    operator::OutputRequirement,
+    operator::{Operator, OutputRequirement},
 };
 
 use crate::{
@@ -15,12 +15,12 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, SystemSet)]
 struct OperatorSet(NodeId);
 
-pub(crate) fn schedule(plan: &Plan) -> Schedule {
+pub(crate) fn schedule<O: Operator + 'static>(plan: &Plan) -> Schedule {
     let mut schedule = Schedule::default();
     schedule.set_executor(MultiThreadedExecutor::new());
     for node in &plan.nodes {
         let id = node.id;
-        let evaluate = move |graph: Res<OperatorGraph>, gpu: Res<Gpu>, work: Res<FrameWork>| {
+        let evaluate = move |graph: Res<OperatorGraph<O>>, gpu: Res<Gpu>, work: Res<FrameWork>| {
             work.evaluate_node(id, &graph.0, &gpu.device);
         };
         let mut system = evaluate.in_set(OperatorSet(id));
@@ -73,7 +73,7 @@ impl FrameWork {
         Self { nodes, indices }
     }
 
-    fn evaluate_node(&self, id: NodeId, graph: &Graph, device: &wgpu::Device) {
+    fn evaluate_node(&self, id: NodeId, graph: &Graph<impl Operator>, device: &wgpu::Device) {
         let work = &self.nodes[self.indices[&id]];
         let mut inputs = Vec::with_capacity(work.node.inputs.len());
         for source in &work.node.inputs {

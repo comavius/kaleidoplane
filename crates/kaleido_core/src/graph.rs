@@ -30,8 +30,16 @@ pub struct Edge {
 }
 
 /// A graph of operators connected by directed edges.
-#[derive(Default)]
-pub struct Graph {
-    pub nodes: HashMap<NodeId, Box<dyn Operator>>,
+pub struct Graph<O: Operator> {
+    pub nodes: HashMap<NodeId, O>,
     pub edges: Vec<Edge>,
+}
+
+impl<O: Operator> Default for Graph<O> {
+    fn default() -> Self {
+        Self {
+            nodes: HashMap::new(),
+            edges: Vec::new(),
+        }
+    }
 }

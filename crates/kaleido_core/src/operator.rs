@@ -1,8 +1,138 @@
 //! Operators for graph nodes.
 
+use std::borrow::Cow;
+use std::fmt;
+use std::str::FromStr;
+
+use const_regex::match_regex;
+
 use crate::data::Data;
 use crate::data_spec::DataSpec;
 use crate::data_type::DataType;
+
+/// The top-level namespace for operators from one developer or organization.
+///
+/// The standard library uses `std`. Other developers use a domain they control.
+/// Domains use at least two lowercase ASCII labels, with internationalized names
+/// supplied in Punycode. Domain names are stored without a trailing dot.
+///
+/// ```
+/// use kaleido_core::operator::RootModule;
+///
+/// assert_eq!("std".parse::<RootModule>()?, RootModule::Std);
+/// const DOMAIN: RootModule = RootModule::from_domain("example.com");
+/// let domain = "example.com.".parse::<RootModule>()?;
+/// assert_eq!(domain, DOMAIN);
+/// assert_eq!(domain.as_str(), "example.com");
+/// assert!(matches!(domain, RootModule::Domain(name) if name.as_str() == "example.com"));
+/// assert!("Example.COM".parse::<RootModule>().is_err());
+/// assert!("https://example.com".parse::<RootModule>().is_err());
+/// assert!("192.0.2.1".parse::<RootModule>().is_err());
+/// assert!("example.com\0suffix".parse::<RootModule>().is_err());
+/// assert!(format!("{}.com", "a".repeat(63)).parse::<RootModule>().is_ok());
+/// assert!(format!("{}.com", "a".repeat(64)).parse::<RootModule>().is_err());
+/// # Ok::<(), kaleido_core::operator::InvalidRootModule>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RootModule {
+    /// The reserved namespace for standard operators.
+    Std,
+    /// A namespace based on the developer's domain.
+    Domain(DomainName),
+}
+
+impl RootModule {
+    /// Creates a namespace from a canonical domain literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `domain` is invalid, contains uppercase letters, or ends in a dot.
+    pub const fn from_domain(domain: &'static str) -> Self {
+        assert!(valid_domain(domain), "invalid canonical domain name");
+        Self::Domain(DomainName(Cow::Borrowed(domain)))
+    }
+
+    /// Returns the canonical namespace name.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Std => "std",
+            Self::Domain(domain) => domain.as_str(),
+        }
+    }
+}
+
+impl fmt::Display for RootModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for RootModule {
+    type Err = InvalidRootModule;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        if name == Self::Std.as_str() {
+            return Ok(Self::Std);
+        }
+
+        let domain = name.strip_suffix('.').unwrap_or(name);
+        if !valid_domain(domain) {
+            return Err(InvalidRootModule);
+        }
+
+        Ok(Self::Domain(DomainName(Cow::Owned(domain.to_owned()))))
+    }
+}
+
+const fn valid_domain(domain: &str) -> bool {
+    const MAX_DOMAIN_LEN: usize = 253;
+    let bytes = domain.as_bytes();
+    if bytes.len() > MAX_DOMAIN_LEN || match_regex!(r"\x00", bytes) {
+        return false;
+    }
+
+    // const_regex supports a start anchor. Use a NUL byte to mark the end of the input.
+    let mut terminated = [0; MAX_DOMAIN_LEN + 1];
+    let (input, _) = terminated.split_at_mut(bytes.len() + 1);
+    let (domain_bytes, _) = input.split_at_mut(bytes.len());
+    domain_bytes.copy_from_slice(bytes);
+    match_regex!(
+        r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\x00",
+        input
+    ) && match_regex!(r"\.[0-9-]*[a-z][a-z0-9-]*\x00", input)
+}
+
+/// A validated domain name in lowercase without a trailing dot.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DomainName(Cow<'static, str>);
+
+impl DomainName {
+    /// Returns the canonical domain name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// An invalid root module name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidRootModule;
+
+impl fmt::Display for InvalidRootModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected `std` or a domain name with at least two lowercase ASCII labels")
+    }
+}
+
+impl std::error::Error for InvalidRootModule {}
+
+/// An operator namespace identified by its root and path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Module {
+    /// The top-level namespace containing this module.
+    pub root: RootModule,
+    /// Path segments in order from the root. An empty path identifies the root itself.
+    pub path: &'static [&'static str],
+}
 
 /// Input and output port types for an operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +178,14 @@ pub type EvaluationResult =
 ///
 /// Operators can be moved between threads and accessed through shared references.
 pub trait Operator: Send + Sync {
+    /// The module to which this operator implementation belongs.
+    const MODULE: Module;
+
+    /// Returns the module of this operator. Operator enums forward this to their variant.
+    fn module(&self) -> Module {
+        Self::MODULE
+    }
+
     /// Returns the operator's human-readable name.
     ///
     /// Callers may query the name every frame, cache it, or skip the query entirely.

@@ -9,7 +9,7 @@ use kaleido_operator_wgpu::{
     WgslCompute, WgslRender, wgsl_compute::Error as WgslComputeError,
     wgsl_render::Error as WgslRenderError,
 };
-use kaleido_renderer::{Renderer, operator_examples::CopyTexture2D};
+use kaleido_renderer::{Renderer, RendererOperator, operator_examples::CopyTexture2D};
 
 const SIZE: [u32; 2] = [16, 16];
 const COMPUTE_OUTPUT: GpuBufferDataSpec = GpuBufferDataSpec {
@@ -40,7 +40,7 @@ fn dispatches_a_compute_shader_and_reads_the_graph_buffer() {
         )]
     );
     let mut graph = Graph::default();
-    graph.nodes.insert(NodeId(1), Box::new(compute));
+    graph.nodes.insert(NodeId(1), compute);
     renderer.set_graph(graph);
 
     let Some(Data::GpuBuffer(value)) = renderer.render_frame(output(1)).unwrap().data else {
@@ -62,7 +62,7 @@ fn dispatches_a_compute_shader_and_reads_the_graph_buffer() {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn rejects_invalid_compute_dispatch_and_output_sizes() {
-    let renderer = open_renderer();
+    let renderer = open_renderer::<RendererOperator>();
     let device = renderer.device();
     let too_many = device.limits().max_compute_workgroups_per_dimension + 1;
     assert!(matches!(
@@ -106,11 +106,11 @@ fn renders_a_fragment_shader_to_a_graph_texture() {
     let mut graph = Graph::default();
     graph.nodes.insert(
         NodeId(1),
-        Box::new(WgslRender::new(renderer.device(), SIZE, fragment).unwrap()),
+        RendererOperator::custom(WgslRender::new(renderer.device(), SIZE, fragment).unwrap()),
     );
     graph.nodes.insert(
         NodeId(2),
-        Box::new(CopyTexture2D::new(renderer.device(), SIZE)),
+        CopyTexture2D::new(renderer.device(), SIZE).into(),
     );
     connect(&mut graph, 1, 2, 0);
     renderer.set_graph(graph);
@@ -120,7 +120,7 @@ fn renders_a_fragment_shader_to_a_graph_texture() {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn reports_wgsl_shader_and_pipeline_validation_errors() {
-    let renderer = open_renderer();
+    let renderer = open_renderer::<RendererOperator>();
     let device = renderer.device();
     for fragment in [
         "@fragment fn broken(",
@@ -140,12 +140,12 @@ fn reports_wgsl_shader_and_pipeline_validation_errors() {
     assert!(WgslRender::new(device, SIZE, fragment).is_ok());
 }
 
-fn open_renderer() -> Renderer {
+fn open_renderer<O: Operator + 'static>() -> Renderer<O> {
     ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(2).build());
     futures::executor::block_on(Renderer::new()).expect("open headless device")
 }
 
-fn connect(graph: &mut Graph, source: u64, destination: u64, input: usize) {
+fn connect(graph: &mut Graph<impl Operator>, source: u64, destination: u64, input: usize) {
     graph.edges.push(Edge {
         source: output(source),
         destination: InputPort {
@@ -162,7 +162,11 @@ fn output(node: u64) -> OutputPort {
     }
 }
 
-fn assert_texture_pixels(renderer: &mut Renderer, node: u64, expected: [u8; 4]) {
+fn assert_texture_pixels(
+    renderer: &mut Renderer<impl Operator + 'static>,
+    node: u64,
+    expected: [u8; 4],
+) {
     let Some(Data::GpuTexture2D(value)) = renderer.render_frame(output(node)).unwrap().data else {
         panic!("expected a texture");
     };
@@ -170,7 +174,7 @@ fn assert_texture_pixels(renderer: &mut Renderer, node: u64, expected: [u8; 4]) 
 }
 
 fn assert_submitted_texture_pixels(
-    renderer: &Renderer,
+    renderer: &Renderer<impl Operator + 'static>,
     texture: &wgpu::Texture,
     expected: [u8; 4],
 ) {
@@ -201,7 +205,7 @@ fn assert_submitted_texture_pixels(
     }
 }
 
-fn readback_buffer(renderer: &Renderer, size: u64) -> wgpu::Buffer {
+fn readback_buffer(renderer: &Renderer<impl Operator + 'static>, size: u64) -> wgpu::Buffer {
     renderer.device().create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size,
@@ -210,7 +214,7 @@ fn readback_buffer(renderer: &Renderer, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn read_mapped(renderer: &Renderer, buffer: &wgpu::Buffer) -> Vec<u8> {
+fn read_mapped(renderer: &Renderer<impl Operator + 'static>, buffer: &wgpu::Buffer) -> Vec<u8> {
     let (send, receive) = std::sync::mpsc::channel();
     buffer
         .slice(..)

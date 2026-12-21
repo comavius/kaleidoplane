@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use kaleido_core::{
     graph::{Graph, InputPort, NodeId, OutputPort},
-    operator::{InputRequirement, OutputRequirement, PortSpecs},
+    operator::{InputRequirement, Operator, OutputRequirement, PortSpecs},
 };
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub(crate) struct Node {
 
 impl Plan {
     pub(crate) fn build(
-        graph: &Graph,
+        graph: &Graph<impl Operator>,
         blocked: &HashSet<NodeId>,
         output: Option<OutputPort>,
     ) -> Result<Self, GraphError> {

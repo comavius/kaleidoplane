@@ -1,7 +1,10 @@
 use kaleido_core::{
     data::{Data, gpu_f32::GpuF32Data},
     data_spec::{DataSpec, GpuDataSpec, gpu_f32::GpuF32DataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 use wgpu::util::DeviceExt;
 
@@ -19,7 +22,14 @@ impl UploadF32 {
     }
 }
 
+const EXAMPLE_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["examples", "gpu_scalar"],
+};
+
 impl Operator for UploadF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Upload f32"
     }
@@ -79,6 +89,8 @@ impl AddGpuF32 {
 }
 
 impl Operator for AddGpuF32 {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Add GPU f32"
     }

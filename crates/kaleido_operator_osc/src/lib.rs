@@ -17,7 +17,7 @@ use kaleido_core::{
         cpu_osc::{CpuOscData, CpuOscVectorData},
     },
     data_spec::{CpuDataSpec, DataSpec, cpu_osc::CpuOscVectorDataSpec},
-    operator::{EvaluationResult, Operator, OutputRequirement, PortSpecs},
+    operator::{EvaluationResult, Module, Operator, OutputRequirement, PortSpecs, RootModule},
 };
 
 mod decode;
@@ -71,6 +71,11 @@ impl OscInputOperator {
 }
 
 impl Operator for OscInputOperator {
+    const MODULE: Module = Module {
+        root: RootModule::Std,
+        path: &["osc"],
+    };
+
     fn display_name(&self) -> &str {
         "OSC Input"
     }

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::{
-    GraphEvaluation, GraphSession, Renderer,
+    GraphEvaluation, GraphSession, Renderer, RendererOperator,
     operator_examples::{
         AddF32, ConstantF32, ConstantString, CopyTexture2D, GrayscaleTexture, UploadF32,
     },
@@ -11,7 +11,7 @@ use bevy_ecs::prelude::*;
 use kaleido_core::{
     data::Data,
     graph::{Edge, Graph, InputPort, NodeId, OutputPort},
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{EvaluationResult, Module, Operator, PortSpecs, RootModule},
 };
 
 /// Creates a renderer app for the fixed demo graph on the supplied GPU device and queue.
@@ -44,6 +44,11 @@ fn animate(mut animation: ResMut<DemoAnimation>) {
 struct AnimatedF32(Arc<Mutex<f32>>);
 
 impl Operator for AnimatedF32 {
+    const MODULE: Module = Module {
+        root: RootModule::Std,
+        path: &["demo"],
+    };
+
     fn display_name(&self) -> &str {
         "Animated f32"
     }
@@ -58,17 +63,22 @@ impl Operator for AnimatedF32 {
     }
 }
 
-fn demo_graph(renderer: &Renderer, intensity: Arc<Mutex<f32>>) -> Graph {
+type DemoOperator = RendererOperator<AnimatedF32>;
+
+fn demo_graph(
+    renderer: &Renderer<DemoOperator>,
+    intensity: Arc<Mutex<f32>>,
+) -> Graph<DemoOperator> {
     let device = renderer.device();
     let size = [128, 128];
-    let operators: [(u64, Box<dyn Operator>); 7] = [
-        (1, Box::new(AnimatedF32(intensity))),
-        (2, Box::new(ConstantF32(0.25))),
-        (3, Box::new(AddF32)),
-        (4, Box::new(GrayscaleTexture::new(device, size))),
-        (5, Box::new(CopyTexture2D::new(device, size))),
-        (6, Box::new(UploadF32::new(device))),
-        (7, Box::new(ConstantString("Kaleido".into()))),
+    let operators = [
+        (1, DemoOperator::custom(AnimatedF32(intensity))),
+        (2, ConstantF32(0.25).into()),
+        (3, AddF32.into()),
+        (4, GrayscaleTexture::new(device, size).into()),
+        (5, CopyTexture2D::new(device, size).into()),
+        (6, UploadF32::new(device).into()),
+        (7, ConstantString("Kaleido".into()).into()),
     ];
     let mut graph = Graph::default();
     graph

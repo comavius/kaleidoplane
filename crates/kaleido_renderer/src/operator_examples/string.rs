@@ -1,13 +1,23 @@
 use kaleido_core::{
     data::{Data, cpu_string::CpuStringData},
     data_spec::{CpuDataSpec, DataSpec, cpu_string::CpuStringDataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 
 /// Produces a UTF-8 string at output 0, with its byte length in the port spec.
 pub struct ConstantString(pub String);
 
+const EXAMPLE_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["examples", "string"],
+};
+
 impl Operator for ConstantString {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Constant string"
     }
@@ -48,6 +58,8 @@ impl ConcatStrings {
 }
 
 impl Operator for ConcatStrings {
+    const MODULE: Module = EXAMPLE_MODULE;
+
     fn display_name(&self) -> &str {
         "Join strings"
     }

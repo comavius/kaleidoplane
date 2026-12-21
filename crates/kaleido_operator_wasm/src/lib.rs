@@ -11,7 +11,7 @@ use std::{
 use futures::{FutureExt, channel::oneshot, future};
 use kaleido_core::{
     data::Data,
-    operator::{EvaluationResult, Operator, PortSpecs},
+    operator::{EvaluationResult, Module, Operator, PortSpecs, RootModule},
 };
 use kaleido_wasi_webgpu::{
     Context as WebGpuContext, ContextView as WebGpuContextView, DeviceMonitor, Frame,
@@ -328,6 +328,11 @@ impl WasmOperator {
 }
 
 impl Operator for WasmOperator {
+    const MODULE: Module = Module {
+        root: RootModule::Std,
+        path: &["wasm"],
+    };
+
     fn display_name(&self) -> &str {
         &self.name
     }

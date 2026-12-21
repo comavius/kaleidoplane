@@ -8,7 +8,10 @@ use kaleido_core::{
         cpu_midi::{CpuMidiData, CpuMidiVectorData},
     },
     data_spec::{CpuDataSpec, DataSpec, cpu_midi::CpuMidiVectorDataSpec},
-    operator::{EvaluationResult, InputRequirement, Operator, OutputRequirement, PortSpecs},
+    operator::{
+        EvaluationResult, InputRequirement, Module, Operator, OutputRequirement, PortSpecs,
+        RootModule,
+    },
 };
 use midir::{ConnectError, MidiInputConnection, MidiOutputConnection};
 
@@ -64,7 +67,14 @@ impl MidiInputOperator {
     }
 }
 
+const MIDI_MODULE: Module = Module {
+    root: RootModule::Std,
+    path: &["midi"],
+};
+
 impl Operator for MidiInputOperator {
+    const MODULE: Module = MIDI_MODULE;
+
     fn display_name(&self) -> &str {
         "MIDI Input"
     }
@@ -124,6 +134,8 @@ impl MidiOutputOperator {
 }
 
 impl Operator for MidiOutputOperator {
+    const MODULE: Module = MIDI_MODULE;
+
     fn display_name(&self) -> &str {
         "MIDI Output"
     }

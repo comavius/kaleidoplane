@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 mod demo;
 mod execution;
 mod frame;
+mod operator;
 pub mod operator_examples;
 mod plan;
 mod session;
@@ -13,6 +14,7 @@ pub use frame::{
     GraphDescription, OperatorDescription, OperatorIssue, OutputValue, RenderFailure, RenderResult,
     RendererFrame, TextureFrame,
 };
+pub use operator::{CustomOperator, NoExtension, RendererOperator};
 pub use operator_examples::SolidColor;
 pub use session::{GraphEvaluation, GraphSession};
 
@@ -20,6 +22,7 @@ use bevy_ecs::prelude::*;
 use kaleido_core::{
     data::Data,
     graph::{Graph, NodeId, OutputPort},
+    operator::Operator,
 };
 
 use execution::FrameWork;
@@ -41,8 +44,8 @@ struct Gpu {
     queue: wgpu::Queue,
 }
 
-#[derive(Default, Resource)]
-struct OperatorGraph(Graph);
+#[derive(Resource)]
+struct OperatorGraph<O: Operator>(Graph<O>);
 
 /// One evaluated graph output and the associated GPU submission.
 pub struct Frame {
@@ -61,14 +64,15 @@ pub struct GraphFrame {
 }
 
 /// Owns the GPU device and ECS schedule. A caller controls when a frame is evaluated.
-pub struct Renderer {
+pub struct Renderer<O: Operator = RendererOperator> {
     world: World,
     schedule: Option<(Option<NodeId>, Schedule)>,
     blocked: HashSet<NodeId>,
     submission_error: Option<GraphError>,
+    operators: std::marker::PhantomData<O>,
 }
 
-impl Renderer {
+impl<O: Operator + 'static> Renderer<O> {
     pub async fn new() -> Result<Self, Error> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
@@ -85,12 +89,13 @@ impl Renderer {
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let mut world = World::new();
         world.insert_resource(Gpu { device, queue });
-        world.init_resource::<OperatorGraph>();
+        world.insert_resource(OperatorGraph(Graph::<O>::default()));
         Self {
             world,
             schedule: None,
             blocked: HashSet::new(),
             submission_error: None,
+            operators: std::marker::PhantomData,
         }
     }
 
@@ -102,15 +107,15 @@ impl Renderer {
         &self.world.resource::<Gpu>().queue
     }
 
-    pub fn set_graph(&mut self, graph: Graph) {
+    pub fn set_graph(&mut self, graph: Graph<O>) {
         self.world.insert_resource(OperatorGraph(graph));
         self.schedule = None;
         self.blocked.clear();
         self.submission_error = None;
     }
 
-    pub(crate) fn graph(&self) -> &Graph {
-        &self.world.resource::<OperatorGraph>().0
+    pub(crate) fn graph(&self) -> &Graph<O> {
+        &self.world.resource::<OperatorGraph<O>>().0
     }
 
     pub fn render_frame(&mut self, output: OutputPort) -> Result<Frame, GraphError> {
@@ -146,7 +151,7 @@ impl Renderer {
             .as_ref()
             .is_none_or(|(cached, _)| *cached != root)
         {
-            self.schedule = Some((root, execution::schedule(&plan)));
+            self.schedule = Some((root, execution::schedule::<O>(&plan)));
         }
         let (_, schedule) = self.schedule.as_mut().expect("execution schedule");
         self.world.insert_resource(FrameWork::new(plan));
@@ -176,7 +181,7 @@ impl Renderer {
     }
 
     fn remove_failed_operators(&mut self, failed: impl Iterator<Item = NodeId>) {
-        let mut graph = self.world.resource_mut::<OperatorGraph>();
+        let mut graph = self.world.resource_mut::<OperatorGraph<O>>();
         let graph = &mut graph.0;
         let failed: HashSet<_> = failed.collect();
         let mut dependents = HashMap::<_, Vec<_>>::new();

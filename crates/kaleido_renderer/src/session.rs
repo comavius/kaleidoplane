@@ -5,11 +5,12 @@ use bevy_ecs::prelude::*;
 use kaleido_core::{
     data::Data,
     graph::{Graph, OutputPort},
+    operator::Operator,
 };
 
 use crate::{
     GraphDescription, GraphError, OperatorDescription, OperatorIssue, OutputValue, RenderFailure,
-    RenderResult, Renderer, RendererFrame, TextureFrame,
+    RenderResult, Renderer, RendererFrame, RendererOperator, TextureFrame,
 };
 
 /// The renderer app's graph evaluation in its `Update` schedule.
@@ -17,14 +18,14 @@ use crate::{
 pub struct GraphEvaluation;
 
 /// Evaluates a graph and exposes its values and GPU textures.
-pub struct GraphSession {
-    renderer: Renderer,
+pub struct GraphSession<O: Operator = RendererOperator> {
+    renderer: Renderer<O>,
     graph: GraphDescription,
     graph_changed: bool,
 }
 
-impl GraphSession {
-    pub fn new(mut renderer: Renderer, graph: Graph) -> Self {
+impl<O: Operator + 'static> GraphSession<O> {
+    pub fn new(mut renderer: Renderer<O>, graph: Graph<O>) -> Self {
         let description = describe_graph(&graph);
         renderer.set_graph(graph);
         Self {
@@ -100,7 +101,7 @@ impl GraphSession {
 }
 
 fn inspect_values(
-    renderer: &Renderer,
+    renderer: &Renderer<impl Operator + 'static>,
     outputs: &HashMap<OutputPort, Data>,
 ) -> RenderResult<HashMap<OutputPort, OutputValue>> {
     let mut values = HashMap::new();
@@ -229,7 +230,7 @@ fn summarize_vector<T>(elements: &[T], summarize_element: impl FnMut(&T) -> Stri
     OutputValue::Text(format!("[{}]", parts.join(", ")))
 }
 
-fn describe_graph(graph: &Graph) -> GraphDescription {
+fn describe_graph(graph: &Graph<impl Operator>) -> GraphDescription {
     let mut operators: Vec<_> = graph
         .nodes
         .iter()
